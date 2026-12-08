@@ -21,6 +21,9 @@ internal sealed class FontChain
 
     public IReadOnlyList<PdfFont> Fonts => _fonts;
 
+    /// <summary>Italic was requested but the resolved face is upright, so text is drawn sheared.</summary>
+    public bool SyntheticItalic { get; init; }
+
     /// <summary>Shapes left-to-right text into sequential segments, one per font switch.</summary>
     public IReadOnlyList<FontRun> Shape(string text) => ShapeRun(text, ShaperDirection.LeftToRight);
 

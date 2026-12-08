@@ -95,6 +95,19 @@ public class TextElementTests
     }
 
     [Fact]
+    public void DrawText_WithSkew_EmitsShearedTextMatrix()
+    {
+        var context = LayoutTestHelpers.CreateContext();
+        var font = PdfFont.Parse(SyntheticFont.Build());
+
+        context.DrawText(font, font.ShapeRun("AB", ShaperDirection.LeftToRight), 10, 26, 12, LayoutColor.Black, 0, DrawingContext.SyntheticItalicSkew);
+
+        var content = context.GetContent();
+        Assert.Contains("1 0 0.212557 1 10 774 Tm", content, StringComparison.Ordinal);
+        Assert.DoesNotContain("Td", content, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Measure_BreaksAfterHyphen()
     {
         // '-' is class HY: a break opportunity exists after it even without spaces.

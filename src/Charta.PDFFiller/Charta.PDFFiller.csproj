@@ -7,7 +7,7 @@
 
   <PropertyGroup>
     <PackageId>Charta.PDFFiller</PackageId>
-    <Version>1.0.0</Version>
+    <Version>1.0.1</Version>
     <Authors>Utku Celebi</Authors>
     <Description>Fill existing PDF forms (AcroForm) with Charta: set text, check boxes, radio groups and choices, regenerate appearances, flatten, and save incrementally or as a full rewrite. Permanently MIT licensed, written from the ISO 32000-2 specification, no native dependencies.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
@@ -37,8 +37,8 @@
     Charta's minor version changes: the build fails while Charta's <Version> is outside the range.
   -->
   <PropertyGroup>
-    <ChartaMinVersion>1.15.0</ChartaMinVersion>
-    <ChartaMaxVersion>1.16.0</ChartaMaxVersion>
+    <ChartaMinVersion>1.16.0</ChartaMinVersion>
+    <ChartaMaxVersion>1.17.0</ChartaMaxVersion>
     <ChartaDependencyRange>[$(ChartaMinVersion), $(ChartaMaxVersion))</ChartaDependencyRange>
   </PropertyGroup>
 

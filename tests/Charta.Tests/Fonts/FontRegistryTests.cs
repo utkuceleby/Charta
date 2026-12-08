@@ -21,6 +21,13 @@ public class FontRegistryTests
     }
 
     [Fact]
+    public void Scanner_ReadsItalicFromMacStyle()
+    {
+        Assert.True(Assert.Single(FontScanner.Scan(SyntheticFont.Build(italic: true))).IsItalic);
+        Assert.False(Assert.Single(FontScanner.Scan(SyntheticFont.Build())).IsItalic);
+    }
+
+    [Fact]
     public void Scanner_ReadsWeightClassFromOs2()
     {
         var face = Assert.Single(FontScanner.Scan(SyntheticFont.Build(weightClass: 600)));

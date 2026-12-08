@@ -164,6 +164,9 @@ internal sealed class DrawingContext
         });
     }
 
+    /// <summary>tan 12°: the shear applied when italic is requested but the face is upright.</summary>
+    internal const double SyntheticItalicSkew = 0.212557;
+
     /// <summary>Draws one shaped run at a baseline position (top-left-origin baseline Y).</summary>
     public void DrawText(
         PdfFont font,
@@ -172,7 +175,8 @@ internal sealed class DrawingContext
         double baselineY,
         double fontSize,
         LayoutColor color,
-        double letterSpacing = 0)
+        double letterSpacing = 0,
+        double skew = 0)
     {
         if (CheckUnmappedGlyphs && !_reportedUnmapped && text.CountGlyph(0) > 0)
         {
@@ -195,7 +199,14 @@ internal sealed class DrawingContext
             Append($"{F(letterSpacing)} Tc"); // character spacing applies per glyph in composite fonts
         }
 
-        Append($"{F(x)} {F(_pageHeight - baselineY)} Td");
+        if (skew == 0)
+        {
+            Append($"{F(x)} {F(_pageHeight - baselineY)} Td");
+        }
+        else
+        {
+            Append($"1 0 {F(skew)} 1 {F(x)} {F(_pageHeight - baselineY)} Tm");
+        }
         Append(text.ToTextOperator(fontSize));
         if (letterSpacing != 0)
         {

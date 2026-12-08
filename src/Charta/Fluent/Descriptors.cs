@@ -105,7 +105,7 @@ public interface ITextDescriptor
     /// <summary>Selects the semi-bold face of the family (weight 600), falling back to the nearest weight.</summary>
     ITextDescriptor SemiBold();
 
-    /// <summary>Selects the italic face of the family.</summary>
+    /// <summary>Selects the italic face of the family; when the family has none, the upright face is slanted (synthetic oblique).</summary>
     ITextDescriptor Italic();
 
     /// <summary>Underlines the text.</summary>
@@ -151,7 +151,7 @@ public interface ITextSpanDescriptor
     /// <summary>Selects the semi-bold face of the family (weight 600), falling back to the nearest weight.</summary>
     ITextSpanDescriptor SemiBold();
 
-    /// <summary>Selects the italic face of the family.</summary>
+    /// <summary>Selects the italic face of the family; when the family has none, the upright face is slanted (synthetic oblique).</summary>
     ITextSpanDescriptor Italic();
 
     /// <summary>Underlines the span.</summary>

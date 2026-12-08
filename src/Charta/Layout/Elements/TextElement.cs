@@ -188,7 +188,8 @@ internal sealed class TextElement : Element
         {
             var runWidth = RunWidth(run);
             var runBaseline = baseline - run.Style.BaselineShift;
-            context.DrawText(run.Font, run.Text, x, runBaseline, run.Style.FontSize, run.Style.Color, run.Style.LetterSpacing);
+            context.DrawText(run.Font, run.Text, x, runBaseline, run.Style.FontSize, run.Style.Color, run.Style.LetterSpacing,
+                run.Style.Fonts.SyntheticItalic ? DrawingContext.SyntheticItalicSkew : 0);
 
             if (run.Style.Underline)
             {

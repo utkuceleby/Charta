@@ -5,6 +5,22 @@ All notable changes to Charta are documented here. The format follows
 From 1.0.0 the public API is frozen: any change shows up as a reviewable diff in the API approval
 file, and breaking changes require a major version.
 
+## [1.16.0]
+
+`Charta.PDFFiller` 1.0.1 has no changes of its own; it moves to Charta [1.16.0, 1.17.0).
+
+### Added
+
+- `AlignTop()`, `AlignMiddle()` and `AlignBottom()` align a container's content vertically inside its
+  bounds. A table cell aligns within the full height of its row.
+- `KeepTogether()` moves a block to the next page when it fits on a fresh page and splits it as before when
+  it does not. It works at column and page level, not inside a `Row` item or a table cell.
+
+### Changed
+
+- `Italic()` on a family without an italic face now slants the upright face by 12 degrees instead of drawing
+  it upright. A registered italic face still takes precedence.
+
 ## [1.15.0]
 
 ### Security

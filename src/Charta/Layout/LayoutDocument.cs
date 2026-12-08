@@ -385,7 +385,7 @@ internal sealed class LayoutDocument
             }
 
             var bodyBox = new LayoutRect(contentBox.X, bodyTop, contentBox.Width, Math.Max(0, bodyBottom - bodyTop));
-            var bodyConstraints = new LayoutConstraints(bodyBox.Width, bodyBox.Height);
+            var bodyConstraints = new LayoutConstraints(bodyBox.Width, bodyBox.Height) { FreshPageHeight = bodyBox.Height };
 
             var measured = section.Content.Measure(bodyConstraints);
             var stalled = measured.Verdict == LayoutVerdict.Empty || bodyBox.Height <= 0;

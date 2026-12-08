@@ -12,9 +12,12 @@ namespace Charta
     }
     public static class ContainerExtensions
     {
+        public static Charta.IContainer AlignBottom(this Charta.IContainer container) { }
         public static Charta.IContainer AlignCenter(this Charta.IContainer container) { }
         public static Charta.IContainer AlignLeft(this Charta.IContainer container) { }
+        public static Charta.IContainer AlignMiddle(this Charta.IContainer container) { }
         public static Charta.IContainer AlignRight(this Charta.IContainer container) { }
+        public static Charta.IContainer AlignTop(this Charta.IContainer container) { }
         public static Charta.IContainer Background(this Charta.IContainer container, Charta.Color color) { }
         public static Charta.IContainer Bookmark(this Charta.IContainer container, string title) { }
         public static Charta.IContainer Border(this Charta.IContainer container, double thickness) { }
@@ -27,6 +30,7 @@ namespace Charta
         public static Charta.IContainer Hyperlink(this Charta.IContainer container, string url) { }
         public static void Image(this Charta.IContainer container, byte[] imageData, string? altText = null) { }
         public static void Image(this Charta.IContainer container, string filePath, string? altText = null) { }
+        public static Charta.IContainer KeepTogether(this Charta.IContainer container) { }
         public static void Layers(this Charta.IContainer container, System.Action<Charta.ILayersDescriptor> content) { }
         public static void LineHorizontal(this Charta.IContainer container, double thickness) { }
         public static void LineHorizontal(this Charta.IContainer container, double thickness, Charta.Color color) { }

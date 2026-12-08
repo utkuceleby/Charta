@@ -90,6 +90,16 @@ page.Content().Table(table =>
 Cells are ordinary containers (`Padding`, `Background`, `Border`, … all work) and support
 `ColumnSpan`/`RowSpan`. Rows joined by a rowspan paginate as one unbreakable band.
 
+`AlignTop()`, `AlignMiddle()` and `AlignBottom()` place a container's content inside its bounds, and a
+table cell uses the full height of its row. `KeepTogether()` moves a block to the next page when it fits
+on one, and splits it as usual when it is taller than a page. It works at column and page level, not
+inside a `Row` item or a table cell.
+
+```csharp
+table.Cell().MinHeight(40).AlignMiddle().Text("Total");
+col.Item().KeepTogether().Table(/* ... */);
+```
+
 ### Page numbers and rich text
 
 ```csharp
@@ -277,6 +287,9 @@ FontManager.RegisterFontFile("fonts/Inter-Bold.ttf");
 `.Bold()`, `.SemiBold()`, and `.Italic()` select a face by weight and style. Resolution matches
 the nearest registered weight on the OS/2 axis (SemiBold is 600, Bold is 700), so register the face
 you want to use — Charta never synthesizes a heavier weight from a lighter one.
+
+`Italic()` on a family with no italic face slants the upright one by 12 degrees; a registered italic
+face is always used instead.
 
 Without registration Charta falls back to OS fonts (Windows font directory, fontconfig on Linux,
 macOS font folders — no native calls).

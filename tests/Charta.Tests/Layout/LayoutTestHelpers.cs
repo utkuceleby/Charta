@@ -16,6 +16,22 @@ internal sealed class FixedElement(double width, double height) : Element
     public override void Draw(DrawingContext context, in LayoutRect bounds) => DrawCount++;
 }
 
+/// <summary>A zero-size leaf that records the constraints of its last measure.</summary>
+internal sealed class ProbeElement : Element
+{
+    public LayoutConstraints LastConstraints { get; private set; }
+
+    public override MeasureResult Measure(in LayoutConstraints constraints)
+    {
+        LastConstraints = constraints;
+        return MeasureResult.Complete(0, 0);
+    }
+
+    public override void Draw(DrawingContext context, in LayoutRect bounds)
+    {
+    }
+}
+
 internal static class LayoutTestHelpers
 {
     /// <summary>A context writing to a throwaway PDF writer — content ops and diagnostics are inspectable.</summary>
@@ -29,4 +45,8 @@ internal static class LayoutTestHelpers
     }
 
     public static LayoutConstraints Constraints(double width, double height) => new(width, height);
+
+    /// <summary>Constraints at the top of a fresh page: the whole height is also the fresh-page height.</summary>
+    public static LayoutConstraints PageConstraints(double width, double height) =>
+        Constraints(width, height) with { FreshPageHeight = height };
 }

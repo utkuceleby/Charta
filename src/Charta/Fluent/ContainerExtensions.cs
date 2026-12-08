@@ -64,6 +64,21 @@ public static class ContainerExtensions
     /// <summary>Right-aligns the content within the available width.</summary>
     public static IContainer AlignRight(this IContainer container) => Align(container, HorizontalAlignment.Right);
 
+    /// <summary>Places the content at the top of the available height (the natural position).</summary>
+    public static IContainer AlignTop(this IContainer container) => VerticalAlign(container, VerticalAlignment.Top);
+
+    /// <summary>Places the content at the vertical middle of the available height (table cells, row items, fixed-height containers).</summary>
+    public static IContainer AlignMiddle(this IContainer container) => VerticalAlign(container, VerticalAlignment.Middle);
+
+    /// <summary>Places the content at the bottom of the available height (table cells, row items, fixed-height containers).</summary>
+    public static IContainer AlignBottom(this IContainer container) => VerticalAlign(container, VerticalAlignment.Bottom);
+
+    private static IContainer VerticalAlign(IContainer container, VerticalAlignment alignment)
+    {
+        Impl(container).AddWrapper((_, e) => new VerticalAlignElement(e, alignment));
+        return container;
+    }
+
     private static IContainer Align(IContainer container, HorizontalAlignment alignment)
     {
         Impl(container).AddWrapper((_, e) => new AlignElement(e, alignment));
@@ -213,6 +228,16 @@ public static class ContainerExtensions
     public static IContainer Extend(this IContainer container)
     {
         Impl(container).AddWrapper((_, e) => new ExtendElement(e));
+        return container;
+    }
+
+    /// <summary>
+    /// Keeps the content on one page: moves it to the next page when it does not fit the rest of this one
+    /// but fits a whole page; content taller than a page splits as usual.
+    /// </summary>
+    public static IContainer KeepTogether(this IContainer container)
+    {
+        Impl(container).AddWrapper((_, e) => new KeepTogetherElement(e));
         return container;
     }
 

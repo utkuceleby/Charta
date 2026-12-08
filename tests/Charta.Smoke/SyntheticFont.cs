@@ -24,7 +24,8 @@ internal static class SyntheticFont
     /// reads as the default weight.
     /// </param>
     /// <param name="familyName">The name table's family (name ID 1); tests that register several fonts give each its own.</param>
-    public static byte[] Build(char firstChar = 'A', int? weightClass = null, string familyName = "Charta Test")
+    /// <param name="italic">Sets the head table's italic macStyle bit so the face reads as italic.</param>
+    public static byte[] Build(char firstChar = 'A', int? weightClass = null, string familyName = "Charta Test", bool italic = false)
     {
         var glyf = BuildGlyf(out var locaOffsets);
 
@@ -36,7 +37,7 @@ internal static class SyntheticFont
 
         var tables = new List<(string, byte[])>
         {
-            ("head", BuildHead()),
+            ("head", BuildHead(italic ? (ushort)0x0002 : (ushort)0)),
             ("hhea", BuildHhea()),
             ("maxp", BuildMaxp()),
             ("hmtx", BuildHmtx()),
@@ -98,7 +99,7 @@ internal static class SyntheticFont
         return glyf.ToArray();
     }
 
-    private static byte[] BuildHead() => new BigEndianBuilder()
+    private static byte[] BuildHead(ushort macStyle) => new BigEndianBuilder()
         .U32(0x00010000)   // version
         .U32(0x00010000)   // fontRevision
         .U32(0)            // checkSumAdjustment (patched by assembler)
@@ -108,7 +109,7 @@ internal static class SyntheticFont
         .U32(0).U32(0)     // created
         .U32(0).U32(0)     // modified
         .S16(50).S16(0).S16(550).S16(700) // xMin yMin xMax yMax
-        .U16(0)            // macStyle
+        .U16(macStyle)      // macStyle
         .U16(8)            // lowestRecPPEM
         .S16(2)            // fontDirectionHint
         .S16(0)            // indexToLocFormat (short)

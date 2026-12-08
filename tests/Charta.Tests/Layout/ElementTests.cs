@@ -6,6 +6,44 @@ namespace Charta.Tests.Layout;
 
 public class ElementTests
 {
+    [Theory]
+    [InlineData(0, "0 780 200 20 re f")]
+    [InlineData(1, "0 740 200 20 re f")]
+    [InlineData(2, "0 700 200 20 re f")]
+    public void VerticalAlign_PositionsChildWithinTallerBounds(int alignmentValue, string expectedRect)
+    {
+        var context = LayoutTestHelpers.CreateContext();
+        var element = new VerticalAlignElement(new BackgroundElement(new FixedElement(50, 20), LayoutColor.Black), (VerticalAlignment)alignmentValue);
+
+        var measured = element.Measure(LayoutTestHelpers.Constraints(200, 100));
+        element.Draw(context, new LayoutRect(0, 0, 200, 100));
+
+        Assert.Equal(new LayoutSize(50, 20), measured.Size);
+        Assert.Equal(LayoutVerdict.Complete, measured.Verdict);
+        Assert.Contains(expectedRect, context.GetContent(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AlignMiddle_ChildTallerThanBounds_DrawsAtTop()
+    {
+        var context = LayoutTestHelpers.CreateContext();
+        var element = new VerticalAlignElement(new BackgroundElement(new FixedElement(50, 120), LayoutColor.Black), VerticalAlignment.Middle);
+        element.Draw(context, new LayoutRect(0, 0, 200, 100));
+        Assert.Contains("0 700 200 100 re f", context.GetContent(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AlignBottom_PartialChild_IsNotOffset()
+    {
+        var first = new FixedElement(10, 60);
+        var second = new FixedElement(10, 60);
+        var element = new VerticalAlignElement(new ColumnElement([first, second]), VerticalAlignment.Bottom);
+        Assert.Equal(LayoutVerdict.Partial, element.Measure(LayoutTestHelpers.Constraints(100, 100)).Verdict);
+        element.Draw(LayoutTestHelpers.CreateContext(), new LayoutRect(0, 0, 100, 100));
+        Assert.Equal(1, first.DrawCount);
+        Assert.Equal(0, second.DrawCount);
+    }
+
     [Fact]
     public void Padding_AddsToChildSize_AndInsetsDrawBounds()
     {

@@ -90,7 +90,7 @@ internal sealed class BuildContext
             }
         }
 
-        var chain = new FontChain(GetFont(face));
+        var chain = new FontChain(GetFont(face)) { SyntheticItalic = italic && !face.IsItalic };
         if (isDefault)
         {
             _defaultChain = chain;

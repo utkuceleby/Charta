@@ -1,7 +1,14 @@
 namespace Charta.Layout;
 
 /// <summary>Available space handed to an element during measurement, in points.</summary>
-internal readonly record struct LayoutConstraints(double AvailableWidth, double AvailableHeight);
+internal readonly record struct LayoutConstraints(double AvailableWidth, double AvailableHeight)
+{
+    /// <summary>
+    /// The height this element would be offered at the top of a new page. Known only when finite
+    /// and positive; containers that cannot tell leave it unknown (NaN).
+    /// </summary>
+    public double FreshPageHeight { get; init; } = double.NaN;
+}
 
 /// <summary>A measured or arranged size in points.</summary>
 internal readonly record struct LayoutSize(double Width, double Height);

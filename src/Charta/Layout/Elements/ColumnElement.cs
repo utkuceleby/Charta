@@ -26,7 +26,11 @@ internal sealed class ColumnElement(IReadOnlyList<Element> children, double spac
                 return MeasureResult.Partial(width, y);
             }
 
-            var child = children[i].Measure(new LayoutConstraints(constraints.AvailableWidth, remaining));
+            // Only zero-height items above: the child is still at the page top, less the spacing.
+            var childConstraints = y == 0 && anyRendered
+                ? constraints with { AvailableHeight = remaining, FreshPageHeight = constraints.FreshPageHeight - spacingBefore }
+                : constraints with { AvailableHeight = remaining };
+            var child = children[i].Measure(childConstraints);
             switch (child.Verdict)
             {
                 case LayoutVerdict.Complete:

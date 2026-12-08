@@ -18,7 +18,10 @@ internal sealed class PaddingElement(Element child, double left, double top, dou
             return MeasureResult.Overflowing(left + right, top + bottom);
         }
 
-        var child = Child.Measure(new LayoutConstraints(innerWidth, innerHeight));
+        var child = Child.Measure(new LayoutConstraints(innerWidth, innerHeight)
+        {
+            FreshPageHeight = constraints.FreshPageHeight - top - bottom,
+        });
         return new MeasureResult(
             new LayoutSize(child.Size.Width + left + right, child.Size.Height + top + bottom),
             child.Verdict);
@@ -88,6 +91,38 @@ internal sealed class AlignElement(Element child, HorizontalAlignment alignment)
     }
 }
 
+/// <summary>Where content sits inside taller bounds.</summary>
+internal enum VerticalAlignment
+{
+    Top,
+    Middle,
+    Bottom,
+}
+
+/// <summary>Positions a complete child vertically inside bounds taller than it needs; it never stretches the child.</summary>
+internal sealed class VerticalAlignElement(Element child, VerticalAlignment alignment) : ContainerElement(child)
+{
+    public override MeasureResult Measure(in LayoutConstraints constraints) => Child.Measure(constraints);
+
+    public override void Draw(DrawingContext context, in LayoutRect bounds)
+    {
+        var child = Child.Measure(new LayoutConstraints(bounds.Width, bounds.Height));
+        var complete = child.Verdict == LayoutVerdict.Complete;
+        var offset = 0.0;
+        if (complete && child.Size.Height < bounds.Height)
+        {
+            offset = alignment switch
+            {
+                VerticalAlignment.Middle => (bounds.Height - child.Size.Height) / 2,
+                VerticalAlignment.Bottom => bounds.Height - child.Size.Height,
+                _ => 0,
+            };
+        }
+
+        Child.Draw(context, new LayoutRect(bounds.X, bounds.Y + offset, bounds.Width, complete ? child.Size.Height : bounds.Height));
+    }
+}
+
 /// <summary>Clamps the constraints offered to its child.</summary>
 internal sealed class ConstrainedElement(
     Element child,
@@ -105,7 +140,10 @@ internal sealed class ConstrainedElement(
 
         var inner = new LayoutConstraints(
             Math.Min(constraints.AvailableWidth, maxWidth ?? double.PositiveInfinity),
-            Math.Min(constraints.AvailableHeight, maxHeight ?? double.PositiveInfinity));
+            Math.Min(constraints.AvailableHeight, maxHeight ?? double.PositiveInfinity))
+        {
+            FreshPageHeight = Math.Min(constraints.FreshPageHeight, maxHeight ?? double.PositiveInfinity),
+        };
         var child = Child.Measure(inner);
         return new MeasureResult(
             new LayoutSize(
