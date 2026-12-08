@@ -4,37 +4,61 @@ using Charta.Cos;
 
 namespace Charta.Signing;
 
-/// <summary>A signing request threaded through generation.</summary>
-internal sealed class SigningRequest(IPdfSigner signer, SignatureInfo info)
+/// <summary>
+/// A signing request threaded through generation. <paramref name="reserveBytes"/> is the signer's
+/// <see cref="IPdfSigner.ReserveBytes"/>, read once and validated by the caller, so the placeholder size cannot
+/// change between validation and writing.
+/// </summary>
+internal sealed class SigningRequest(IPdfSigner signer, SignatureInfo info, int reserveBytes)
 {
     public IPdfSigner Signer { get; } = signer;
 
     public SignatureInfo Info { get; } = info;
+
+    public int ReserveBytes { get; } = reserveBytes;
+
+    /// <summary>The ByteRange placeholder, set when the signature dictionary is written.</summary>
+    public CosPlaceholder? ByteRange { get; set; }
+
+    /// <summary>The Contents placeholder, set when the signature dictionary is written.</summary>
+    public CosPlaceholder? Contents { get; set; }
 }
 
 /// <summary>
 /// Builds the PDF signature structures (an invisible signature field, its widget on the first page,
 /// the AcroForm, and the signature value dictionary with ByteRange/Contents placeholders) and, after
 /// the document is written to a seekable buffer, computes the byte range, invokes the signer, and
-/// patches the placeholders in place. This is the standard two-pass approach — nothing is parsed.
+/// patches the placeholders in place at the offsets recorded while writing. This is the standard two-pass
+/// approach — nothing is parsed or searched.
 /// </summary>
 internal static class PdfSignature
 {
+    /// <summary>The largest signature container a signer may reserve space for (1 MB).</summary>
+    internal const int MaxReserveBytes = 1024 * 1024;
+
     private const string ByteRangePlaceholder = "[0 0000000000 0000000000 0000000000]";
 
-    /// <summary>Emits the signature value dictionary with placeholders. Returns its reference.</summary>
+    private const string PlaceholdersMissing = "The signature placeholders were not found at their recorded offsets.";
+
+    /// <summary>
+    /// Emits the signature value dictionary with placeholders, which are stored on <paramref name="request"/> so
+    /// their offsets can be found again. Returns its reference.
+    /// </summary>
     public static CosReference WriteSignatureValue(PdfWriter writer, SigningRequest request)
     {
-        var contentsHexLength = request.Signer.ReserveBytes * 2;
-        var placeholder = "<" + new string('0', contentsHexLength) + ">";
+        ArgumentOutOfRangeException.ThrowIfLessThan(request.ReserveBytes, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(request.ReserveBytes, MaxReserveBytes);
+        var contentsHexLength = request.ReserveBytes * 2;
+        request.ByteRange = new CosPlaceholder(ByteRangePlaceholder);
+        request.Contents = new CosPlaceholder("<" + new string('0', contentsHexLength) + ">");
 
         var sig = new CosDictionary
         {
             [CosNames.Type] = CosNames.Sig,
             [CosNames.Filter] = CosNames.AdobePpkLite,
             [CosNames.SubFilter] = CosNames.EtsiCadesDetached,
-            [CosNames.ByteRange] = new CosRaw(ByteRangePlaceholder),
-            [CosNames.Contents] = new CosRaw(placeholder),
+            [CosNames.ByteRange] = request.ByteRange,
+            [CosNames.Contents] = request.Contents,
         };
 
         var info = request.Info;
@@ -92,36 +116,34 @@ internal static class PdfSignature
     };
 
     /// <summary>
-    /// Patches the ByteRange and Contents placeholders in a fully written document buffer: computes
-    /// the byte range around the Contents hole, signs it, and writes the DER container as hex.
+    /// Patches the ByteRange and Contents placeholders in a fully written document buffer, at the offsets
+    /// recorded on <paramref name="request"/>: computes the byte range around the Contents hole, signs it,
+    /// and writes the DER container as hex.
     /// </summary>
-    public static void PatchSignature(byte[] pdf, IPdfSigner signer)
+    public static void PatchSignature(byte[] pdf, SigningRequest request)
     {
-        var contentsStart = IndexOf(pdf, "/Contents <"u8) + "/Contents ".Length; // points at '<'
-        if (contentsStart < "/Contents ".Length)
+        if (request.ByteRange is not { } byteRange || request.Contents is not { } contents
+            || !IsAtOffset(pdf, byteRange) || !IsAtOffset(pdf, contents))
         {
-            throw new InvalidOperationException("Signature Contents placeholder not found.");
+            throw new InvalidOperationException(PlaceholdersMissing);
         }
 
-        var contentsEnd = Array.IndexOf(pdf, (byte)'>', contentsStart); // inclusive of '>'
-        if (contentsEnd < 0)
-        {
-            throw new InvalidOperationException("Signature Contents placeholder is unterminated.");
-        }
+        var contentsStart = (int)contents.Offset;                     // points at '<'
+        var contentsEnd = contentsStart + contents.Text.Length - 1;    // points at '>'
 
         // ByteRange covers everything except the Contents value (including its < > delimiters).
         var range1Length = contentsStart;
         var range2Offset = contentsEnd + 1;
         var range2Length = pdf.Length - range2Offset;
 
-        PatchByteRange(pdf, range1Length, range2Offset, range2Length);
+        PatchByteRange(pdf, (int)byteRange.Offset, range1Length, range2Offset, range2Length);
 
         // The signed content is the two ranges concatenated.
         var content = new byte[range1Length + range2Length];
         Array.Copy(pdf, 0, content, 0, range1Length);
         Array.Copy(pdf, range2Offset, content, range1Length, range2Length);
 
-        var container = signer.SignContent(content);
+        var container = request.Signer.SignContent(content);
         var hex = Convert.ToHexString(container);
         var capacity = contentsEnd - contentsStart - 1; // characters between < and >
         if (hex.Length > capacity)
@@ -139,30 +161,24 @@ internal static class PdfSignature
         }
     }
 
-    private static void PatchByteRange(byte[] pdf, int length1, int offset2, int length2)
+    private static void PatchByteRange(byte[] pdf, int offset, int length1, int offset2, int length2)
     {
-        var marker = IndexOf(pdf, "/ByteRange "u8);
-        if (marker < 0)
-        {
-            throw new InvalidOperationException("Signature ByteRange placeholder not found.");
-        }
-
         var patched = string.Create(CultureInfo.InvariantCulture, $"[0 {length1:D10} {offset2:D10} {length2:D10}]");
         var bytes = Encoding.ASCII.GetBytes(patched);
-        Array.Copy(bytes, 0, pdf, marker + "/ByteRange ".Length, bytes.Length);
+        Array.Copy(bytes, 0, pdf, offset, bytes.Length);
     }
 
-    private static int IndexOf(byte[] haystack, ReadOnlySpan<byte> needle)
+    /// <summary>Whether the placeholder's text is still at its recorded offset in <paramref name="pdf"/>.</summary>
+    private static bool IsAtOffset(byte[] pdf, CosPlaceholder placeholder)
     {
-        for (var i = 0; i <= haystack.Length - needle.Length; i++)
+        var offset = placeholder.Offset;
+        var bytes = placeholder.Bytes;
+        if (offset < 0 || offset > pdf.Length - bytes.Length)
         {
-            if (haystack.AsSpan(i, needle.Length).SequenceEqual(needle))
-            {
-                return i;
-            }
+            return false;
         }
 
-        return -1;
+        return pdf.AsSpan((int)offset, bytes.Length).SequenceEqual(bytes);
     }
 
     private static string FormatDate(DateTimeOffset date)

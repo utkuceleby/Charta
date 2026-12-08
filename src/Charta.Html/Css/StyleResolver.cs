@@ -12,10 +12,60 @@ internal sealed class StyleResolver
     private readonly List<CssRule> _rules;
     private readonly Action<string> _report;
 
+    // Rule positions bucketed by the most selective part of their selector: the id, else the rarest
+    // class, else the type, else none. An element only needs the rules in its own buckets, so
+    // resolving stays fast however many rules the stylesheets hold. The key comparisons are the
+    // ones SimpleSelector.Matches uses.
+    private readonly Dictionary<string, List<int>> _byId = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<int>> _byClass = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<int>> _byType = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<int> _universal = [];
+
     public StyleResolver(List<CssRule> rules, Action<string> report)
     {
         _rules = rules;
         _report = report;
+
+        // A rule is filed under its least common class, so rules that share a class such as ".a.b0",
+        // ".a.b1" spread out instead of piling into one bucket.
+        var classCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var rule in rules)
+        {
+            foreach (var cls in rule.Selector.Classes.Distinct(StringComparer.Ordinal))
+            {
+                classCounts[cls] = classCounts.GetValueOrDefault(cls) + 1;
+            }
+        }
+
+        for (var i = 0; i < rules.Count; i++)
+        {
+            var selector = rules[i].Selector;
+            if (selector.Id is { } id)
+            {
+                Bucket(_byId, id).Add(i);
+            }
+            else if (selector.Classes.Count > 0)
+            {
+                var rarest = selector.Classes[0];
+                foreach (var cls in selector.Classes)
+                {
+                    if (classCounts[cls] < classCounts[rarest])
+                    {
+                        rarest = cls;
+                    }
+                }
+
+                Bucket(_byClass, rarest).Add(i);
+            }
+            else if (selector.Type is { } type)
+            {
+                Bucket(_byType, type).Add(i);
+            }
+            else
+            {
+                _universal.Add(i);
+            }
+        }
     }
 
     public ComputedStyle Resolve(IElement element, ComputedStyle parent)
@@ -23,7 +73,8 @@ internal sealed class StyleResolver
         var style = parent.InheritForChild();
         ApplyUserAgentDefaults(element, style);
 
-        var matched = _rules
+        var matched = Candidates(element)
+            .Select(i => _rules[i])
             .Where(r => r.Selector.Matches(element))
             .OrderBy(r => r.Selector.Specificity)
             .ThenBy(r => r.Order)
@@ -40,6 +91,58 @@ internal sealed class StyleResolver
         }
 
         return style;
+    }
+
+    private static List<int> Bucket(Dictionary<string, List<int>> buckets, string key)
+    {
+        if (!buckets.TryGetValue(key, out var bucket))
+        {
+            bucket = [];
+            buckets[key] = bucket;
+        }
+
+        return bucket;
+    }
+
+    /// <summary>
+    /// The positions of the rules that can match <paramref name="element"/>, ascending and without
+    /// repeats, so the ordering in <see cref="Resolve"/> sees them as it would see the full list.
+    /// </summary>
+    private List<int> Candidates(IElement element)
+    {
+        var candidates = new List<int>(_universal);
+        if (element.Id is { Length: > 0 } id && _byId.TryGetValue(id, out var byId))
+        {
+            candidates.AddRange(byId);
+        }
+
+        foreach (var cls in element.ClassList)
+        {
+            if (_byClass.TryGetValue(cls, out var byClass))
+            {
+                candidates.AddRange(byClass);
+            }
+        }
+
+        if (_byType.TryGetValue(element.LocalName, out var byType))
+        {
+            candidates.AddRange(byType);
+        }
+
+        candidates.Sort();
+
+        // A class listed twice on the element would otherwise add its rules twice.
+        var count = 0;
+        for (var i = 0; i < candidates.Count; i++)
+        {
+            if (count == 0 || candidates[i] != candidates[count - 1])
+            {
+                candidates[count++] = candidates[i];
+            }
+        }
+
+        candidates.RemoveRange(count, candidates.Count - count);
+        return candidates;
     }
 
     private static void ApplyUserAgentDefaults(IElement element, ComputedStyle style)
@@ -80,6 +183,7 @@ internal sealed class StyleResolver
                 break;
 
             case "table": style.Display = DisplayKind.Table; break;
+            case "caption": style.TextAlign = TextAlign.Center; break;
             case "thead" or "tbody" or "tfoot": style.Display = DisplayKind.TableRowGroup; break;
             case "tr": style.Display = DisplayKind.TableRow; break;
             case "td": style.Display = DisplayKind.TableCell; break;
@@ -251,8 +355,7 @@ internal sealed class StyleResolver
             case "width":
                 style.Width = CssValues.ParseLength(value, em);
                 // A percentage width is resolved later against the container width, if one is known.
-                style.WidthPercent = style.Width is null && value.EndsWith('%') && double.TryParse(
-                    value.TrimEnd('%').Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var pct)
+                style.WidthPercent = style.Width is null && value.EndsWith('%') && CssValues.TryNumber(value.TrimEnd('%'), out var pct)
                     ? pct
                     : style.WidthPercent;
                 break;
@@ -302,13 +405,13 @@ internal sealed class StyleResolver
                 break;
 
             case "flex-grow":
-                style.FlexGrow = double.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var g) ? g : style.FlexGrow;
+                style.FlexGrow = CssValues.TryNumber(value, out var g) ? g : style.FlexGrow;
                 break;
 
             case "flex":
                 // Shorthand: the first number is flex-grow (e.g. "1", "1 1 0%").
                 var firstToken = value.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
-                if (double.TryParse(firstToken, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var flexGrow))
+                if (firstToken is not null && CssValues.TryNumber(firstToken, out var flexGrow))
                 {
                     style.FlexGrow = flexGrow;
                 }
@@ -397,12 +500,12 @@ internal sealed class StyleResolver
         }
 
         // A unitless number is a direct multiplier; a length is divided by the font size.
-        if (double.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var mult))
+        if (CssValues.TryNumber(value, out var mult))
         {
             return mult;
         }
 
-        return CssValues.ParseLength(value, em) is { } len && em > 0 ? len / em : null;
+        return CssValues.ParseLength(value, em) is { } len && em > 0 && double.IsFinite(len / em) ? len / em : null;
     }
 
     private static string FirstFamily(string value)

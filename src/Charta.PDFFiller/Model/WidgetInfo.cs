@@ -109,7 +109,7 @@ internal static class WidgetStates
         var states = new CosName?[widgets.Count];
         for (var i = 0; i < states.Length; i++)
         {
-            states[i] = OnState(reader, widgets[i]) ?? (hasOpt ? CosName.Get(i.ToString(CultureInfo.InvariantCulture)) : null);
+            states[i] = OnState(reader, widgets[i]) ?? (hasOpt ? CosName.FromString(i.ToString(CultureInfo.InvariantCulture)) : null);
         }
 
         return states;

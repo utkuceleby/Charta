@@ -82,13 +82,13 @@ internal static class SvgColors
     private static bool TryComponent(string text, out byte value)
     {
         value = 0;
-        if (text.EndsWith('%') && double.TryParse(text[..^1], NumberStyles.Float, CultureInfo.InvariantCulture, out var percent))
+        if (text.EndsWith('%') && SvgNumber.TryParse(text.AsSpan(0, text.Length - 1), out var percent))
         {
             value = (byte)Math.Clamp(percent / 100.0 * 255.0, 0, 255);
             return true;
         }
 
-        if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number))
+        if (SvgNumber.TryParse(text, out var number))
         {
             value = (byte)Math.Clamp(number, 0, 255);
             return true;

@@ -49,6 +49,9 @@ internal sealed class TableHeaderDescriptor : ITableHeaderDescriptor
 
 internal sealed class TableDescriptor : ITableDescriptor
 {
+    /// <summary>The largest row span placed; longer spans are cut to it.</summary>
+    internal const int MaxRowSpan = 65534;
+
     private readonly List<TableCellDescriptor> _cells = [];
     private List<TableColumnDefinition>? _columns;
     private TableHeaderDescriptor? _header;
@@ -93,7 +96,7 @@ internal sealed class TableDescriptor : ITableDescriptor
             {
                 Row = p.Row,
                 Column = p.Column,
-                RowSpan = p.Cell.Rows,
+                RowSpan = p.RowSpan,
                 ColumnSpan = p.ColumnSpan,
                 Element = p.Cell.Container.Build(context),
             })
@@ -103,6 +106,9 @@ internal sealed class TableDescriptor : ITableDescriptor
         var headerRowCount = 0;
         if (_header is { Cells.Count: > 0 })
         {
+            // Header cells are rebuilt per page, after this build has returned: they keep the nesting
+            // depth of the table so the depth limit holds for them too.
+            var depth = (context.Depth, context.ElementDepth);
             foreach (var p in PlaceCells(_header.Cells, _columns.Count, out headerRowCount))
             {
                 var container = p.Cell.Container;
@@ -110,9 +116,9 @@ internal sealed class TableDescriptor : ITableDescriptor
                 {
                     Row = p.Row,
                     Column = p.Column,
-                    RowSpan = p.Cell.Rows,
+                    RowSpan = p.RowSpan,
                     ColumnSpan = p.ColumnSpan,
-                    Factory = () => container.Build(context),
+                    Factory = () => BuildAtDepth(container, context, depth),
                 });
             }
         }
@@ -120,46 +126,81 @@ internal sealed class TableDescriptor : ITableDescriptor
         return new TableElement(_columns, bodyCells, rowCount, headerCells, headerRowCount);
     }
 
+    private static Element BuildAtDepth(ContainerImpl container, BuildContext context, (int Containers, int Elements) depth)
+    {
+        var saved = (context.Depth, context.ElementDepth);
+        (context.Depth, context.ElementDepth) = depth;
+        try
+        {
+            return container.Build(context);
+        }
+        finally
+        {
+            (context.Depth, context.ElementDepth) = saved;
+        }
+    }
+
     /// <summary>Row-major auto-placement flowing around occupied span areas.</summary>
-    private static List<(TableCellDescriptor Cell, int Row, int Column, int ColumnSpan)> PlaceCells(
+    internal static List<(TableCellDescriptor Cell, int Row, int Column, int RowSpan, int ColumnSpan)> PlaceCells(
         List<TableCellDescriptor> cells,
         int columnCount,
         out int rowCount)
     {
         var occupied = new List<bool[]>();
-        var placed = new List<(TableCellDescriptor, int, int, int)>();
+        var filled = new List<int>();
+        var firstOpenRow = 0;
+        var placed = new List<(TableCellDescriptor, int, int, int, int)>();
 
         foreach (var cell in cells)
         {
+            var rowSpan = Math.Min(cell.Rows, MaxRowSpan);
             var columnSpan = Math.Min(cell.Columns, columnCount);
-            var (row, column) = FindSlot(occupied, columnCount, columnSpan);
-            for (var r = row; r < row + cell.Rows; r++)
+
+            // A full row can never take a cell, so the search starts below the leading full rows.
+            while (firstOpenRow < occupied.Count && filled[firstOpenRow] == columnCount)
+            {
+                firstOpenRow++;
+            }
+
+            var (row, column) = FindSlot(occupied, filled, firstOpenRow, columnCount, columnSpan);
+            for (var r = row; r < row + rowSpan; r++)
             {
                 while (occupied.Count <= r)
                 {
                     occupied.Add(new bool[columnCount]);
+                    filled.Add(0);
                 }
 
                 for (var c = column; c < column + columnSpan; c++)
                 {
-                    occupied[r][c] = true;
+                    if (!occupied[r][c])
+                    {
+                        occupied[r][c] = true;
+                        filled[r]++;
+                    }
                 }
             }
 
-            placed.Add((cell, row, column, columnSpan));
+            placed.Add((cell, row, column, rowSpan, columnSpan));
         }
 
         rowCount = occupied.Count;
         return placed;
     }
 
-    private static (int Row, int Column) FindSlot(List<bool[]> occupied, int columnCount, int columnSpan)
+    private static (int Row, int Column) FindSlot(
+        List<bool[]> occupied,
+        List<int> filled,
+        int firstRow,
+        int columnCount,
+        int columnSpan)
     {
-        for (var row = 0; ; row++)
+        for (var row = firstRow; ; row++)
         {
             while (occupied.Count <= row)
             {
                 occupied.Add(new bool[columnCount]);
+                filled.Add(0);
             }
 
             for (var column = 0; column + columnSpan <= columnCount; column++)

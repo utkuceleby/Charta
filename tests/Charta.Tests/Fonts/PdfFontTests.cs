@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 using Charta.Cos;
 using Charta.Fonts;
 using Charta.Smoke;
@@ -111,5 +112,39 @@ public class PdfFontTests
         var expected = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Golden", "font-sample.pdf"));
 
         Assert.Equal(expected, GenerateSample("CAB"));
+    }
+}
+
+/// <summary>Font names written into documents are per-document values and must not accumulate in the process-wide name table.</summary>
+public class PdfFontNameTableTests
+{
+    // Each text selects a different glyph set, so each subset gets its own tag.
+    private static readonly string[] DistinctTexts = ["A", "B", "AB", "C", "BC"];
+
+    [Fact]
+    public void GeneratingDocuments_DoesNotGrowTheNameTable()
+    {
+        var baseFonts = DistinctTexts
+            .Select(text => Regex.Match(Encoding.ASCII.GetString(Generate(text)), @"/BaseFont /([A-Z]{6}\+ChartaTest)").Groups[1].Value)
+            .ToList();
+
+        Assert.Equal(5, baseFonts.Distinct(StringComparer.Ordinal).Count());
+        foreach (var name in baseFonts)
+        {
+            // FromBytes hands back the shared instance only for names in the table; these must get a fresh one each time.
+            var bytes = Encoding.ASCII.GetBytes(name);
+            Assert.NotSame(CosName.FromBytes(bytes), CosName.FromBytes(bytes));
+        }
+    }
+
+    private static byte[] Generate(string text)
+    {
+        using var buffer = new MemoryStream();
+        FontSampleDocument.Write(buffer, SyntheticFont.Build(), text, new PdfWriterOptions
+        {
+            XrefMode = XrefMode.Classic,
+            CompressStreams = false,
+        });
+        return buffer.ToArray();
     }
 }

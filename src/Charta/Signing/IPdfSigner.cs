@@ -11,7 +11,7 @@ public interface IPdfSigner
     /// <summary>
     /// Bytes to reserve for the signature container. The <c>/Contents</c> placeholder is twice this
     /// in hex characters. Must comfortably exceed the actual container size (certificate chain and
-    /// any timestamp); 16384 is a safe default.
+    /// any timestamp); 16384 is a safe default. At most 1,048,576 (1 MB).
     /// </summary>
     int ReserveBytes { get; }
 

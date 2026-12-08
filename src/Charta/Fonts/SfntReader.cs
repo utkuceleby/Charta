@@ -23,7 +23,7 @@ internal ref struct SfntReader(ReadOnlySpan<byte> data)
 
     private ReadOnlySpan<byte> Take(int count)
     {
-        if (count < 0 || Position > _data.Length - count)
+        if (count < 0 || Position < 0 || Position > _data.Length - count)
         {
             throw new FontFormatException($"Unexpected end of font data reading {count} bytes at offset {Position}.");
         }

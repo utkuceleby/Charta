@@ -1,5 +1,3 @@
-using System.Globalization;
-
 namespace Charta.Svg;
 
 /// <summary>Parses the SVG <c>transform</c> attribute (translate, scale, rotate, matrix), composed left to right.</summary>
@@ -31,7 +29,7 @@ internal static class SvgTransform
 
             var args = transform[(open + 1)..close]
                 .Split([' ', ',', '\t'], StringSplitOptions.RemoveEmptyEntries)
-                .Select(a => double.TryParse(a, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : 0)
+                .Select(a => SvgNumber.TryParse(a, out var v) ? v : 0)
                 .ToArray();
 
             var matrix = name switch

@@ -1,7 +1,8 @@
 name: Fuzz
 
-# Coverage-guided fuzzing with SharpFuzz + libfuzzer-dotnet: Charta's binary parsers (SFNT fonts, PNG,
-# JPEG, PDF) and the Charta.PDFFiller open, fill and save sequence (form). Never gates pushes or PRs — it
+# Coverage-guided fuzzing with SharpFuzz + libfuzzer-dotnet: Charta's parsers (SFNT fonts, PNG,
+# JPEG, PDF), the Charta.PDFFiller open, fill and save sequence (form), SVG and HTML rendering (svg, html) and
+# GPOS pair kerning (gpos). Never gates pushes or PRs — it
 # runs on a weekly schedule and on demand. A crash fails the job and uploads the reproducing input as an
 # artifact.
 
@@ -12,10 +13,15 @@ on:
         description: Fuzzing time per target (seconds)
         default: "120"
       target:
-        description: Which target to fuzz (sfnt, png, jpeg, pdf, form, or all)
+        description: Which target to fuzz
+        type: choice
+        options: [all, sfnt, png, jpeg, pdf, form, svg, html, gpos]
         default: all
   schedule:
     - cron: "0 4 * * 1" # Mondays 04:00 UTC
+
+permissions:
+  contents: read
 
 jobs:
   fuzz:
@@ -23,51 +29,59 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [sfnt, png, jpeg, pdf, form]
+        target: [sfnt, png, jpeg, pdf, form, svg, html, gpos]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Skip unselected targets
         id: gate
+        env:
+          WANT: ${{ github.event.inputs.target }}
+          FUZZ_TARGET: ${{ matrix.target }}
         run: |
-          want='${{ github.event.inputs.target }}'
-          if [ -z "$want" ] || [ "$want" = "all" ] || [ "$want" = "${{ matrix.target }}" ]; then
+          if [ -z "$WANT" ] || [ "$WANT" = "all" ] || [ "$WANT" = "$FUZZ_TARGET" ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         if: steps.gate.outputs.run == 'true'
         with:
           dotnet-version: 10.0.x
 
+      # The driver source is pinned to one commit and verified against its hash before it is compiled.
       - name: Build the libfuzzer-dotnet driver
         if: steps.gate.outputs.run == 'true'
         run: |
           sudo apt-get update && sudo apt-get install -y clang
-          curl -sSL https://raw.githubusercontent.com/Metalnem/libfuzzer-dotnet/master/libfuzzer-dotnet.cc -o libfuzzer-dotnet.cc
+          curl -sSfL https://raw.githubusercontent.com/Metalnem/libfuzzer-dotnet/bd39d4e88d715ab460a929943645be2a186cde52/libfuzzer-dotnet.cc -o libfuzzer-dotnet.cc
+          echo "90f019e2e9ad3a0b93c7ecc2c5afb2fbfc8b5aab6aac51c7e0d349ec79354f36  libfuzzer-dotnet.cc" | sha256sum -c -
           clang -fsanitize=fuzzer libfuzzer-dotnet.cc -o libfuzzer-dotnet
 
       - name: Publish and instrument the harness
         if: steps.gate.outputs.run == 'true'
         run: |
-          dotnet tool install --global SharpFuzz.CommandLine
+          dotnet tool install --global SharpFuzz.CommandLine --version 2.3.0
           dotnet publish tests/Charta.Fuzz -c Release -o fuzz-bin
           # Instrument the libraries under test (in place, in the harness output).
           ~/.dotnet/tools/sharpfuzz fuzz-bin/Charta.dll
           ~/.dotnet/tools/sharpfuzz fuzz-bin/Charta.PDFFiller.dll
+          ~/.dotnet/tools/sharpfuzz fuzz-bin/Charta.Html.dll
 
       - name: Fuzz ${{ matrix.target }}
         if: steps.gate.outputs.run == 'true'
         env:
           FUZZ_TARGET: ${{ matrix.target }}
+          SECONDS_LIMIT: ${{ github.event.inputs.seconds }}
         run: |
-          SECONDS_LIMIT='${{ github.event.inputs.seconds }}'
           SECONDS_LIMIT="${SECONDS_LIMIT:-120}"
+          case "$SECONDS_LIMIT" in ''|*[!0-9]*|0*) SECONDS_LIMIT=120 ;; esac
           # Fuzz into a working corpus seeded from the checked-in samples, so new inputs accumulate.
           mkdir -p work-corpus
-          cp -r tests/Charta.Fuzz/corpus/${{ matrix.target }}/. work-corpus/ 2>/dev/null || true
+          cp -r "tests/Charta.Fuzz/corpus/$FUZZ_TARGET/." work-corpus/ 2>/dev/null || true
           ./libfuzzer-dotnet \
             --target_path=$(command -v dotnet) \
             --target_arg=fuzz-bin/Charta.Fuzz.dll \
@@ -78,7 +92,7 @@ jobs:
 
       - name: Upload crash artifacts
         if: failure() && steps.gate.outputs.run == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: fuzz-crash-${{ matrix.target }}
           path: |

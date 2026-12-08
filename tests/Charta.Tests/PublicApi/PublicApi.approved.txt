@@ -62,6 +62,7 @@ namespace Charta
         public static void RegisterFont(System.IO.Stream fontStream) { }
         public static void RegisterFont(byte[] fontData) { }
         public static void RegisterFontFile(string path) { }
+        public static bool Unregister(string familyName) { }
     }
     public sealed class GenerationResult
     {

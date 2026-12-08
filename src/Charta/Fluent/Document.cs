@@ -1,6 +1,7 @@
 using Charta.Cos;
 using Charta.Fluent;
 using Charta.Layout;
+using Charta.Layout.Elements;
 
 namespace Charta;
 
@@ -81,18 +82,27 @@ public sealed class Document
     {
         ArgumentNullException.ThrowIfNull(output);
         ArgumentNullException.ThrowIfNull(signer);
+        var reserveBytes = signer.ReserveBytes;
+        if (reserveBytes is < 1 or > Charta.Signing.PdfSignature.MaxReserveBytes)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(signer),
+                reserveBytes,
+                $"IPdfSigner.ReserveBytes must be between 1 and {Charta.Signing.PdfSignature.MaxReserveBytes}.");
+        }
 
+        var request = new Charta.Signing.SigningRequest(signer, info ?? new SignatureInfo(), reserveBytes);
         using var buffer = new MemoryStream();
         var result = Generate(
             buffer,
             new PdfWriterOptions { CompressStreams = options?.Compress ?? true },
             options?.Overflow ?? OverflowBehavior.Clip,
-            new Charta.Signing.SigningRequest(signer, info ?? new SignatureInfo()),
+            request,
             debugOverflow: options?.DebugLayout ?? false,
             cancellationToken: cancellationToken);
 
         var bytes = buffer.ToArray();
-        Charta.Signing.PdfSignature.PatchSignature(bytes, signer);
+        Charta.Signing.PdfSignature.PatchSignature(bytes, request);
         output.Write(bytes);
         return result;
     }
@@ -146,6 +156,29 @@ public sealed class Document
 
         var context = new BuildContext { TotalPages = totalPages };
         var sections = descriptor.Pages.Select(page => page.Build(context)).ToList();
-        return LayoutDocument.Generate(output, sections, overflow, writerOptions, descriptor.DocumentMetadata, signing, debugOverflow, conformance, language, encryption, cancellationToken);
+        var result = LayoutDocument.Generate(output, sections, overflow, writerOptions, descriptor.DocumentMetadata, signing, debugOverflow, conformance, language, encryption, cancellationToken);
+        return context.DepthLimitReached ? WithDepthLimitDiagnostic(result) : result;
+    }
+
+    /// <summary>
+    /// Clipped deep content leaves a zero-size placeholder that reports itself when drawn. A placeholder
+    /// inside content that is empty all the way up is never drawn, so the clip is reported here instead.
+    /// </summary>
+    private static GenerationResult WithDepthLimitDiagnostic(GenerationResult result)
+    {
+        if (result.Diagnostics.Any(d => d.Message == DepthLimitElement.Message))
+        {
+            return result;
+        }
+
+        return new GenerationResult
+        {
+            PageCount = result.PageCount,
+            Diagnostics =
+            [
+                .. result.Diagnostics,
+                new LayoutDiagnostic { ElementPath = "Layout", Message = DepthLimitElement.Message, PageNumber = 1 },
+            ],
+        };
     }
 }

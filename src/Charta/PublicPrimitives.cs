@@ -139,8 +139,8 @@ public sealed class PdfEncryption
     public string UserPassword { get; init; } = string.Empty;
 
     /// <summary>
-    /// The password granting full permissions. Defaults to the user password when null. Set a distinct
-    /// owner password to enforce <see cref="Permissions"/> against users who only have the user password.
+    /// The password granting full permissions. When null, a random owner password (32 random bytes, hex-encoded)
+    /// is used, so the permissions cannot be lifted with the user password.
     /// </summary>
     public string? OwnerPassword { get; init; }
 

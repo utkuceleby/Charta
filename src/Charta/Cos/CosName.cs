@@ -6,10 +6,10 @@ namespace Charta.Cos;
 
 /// <summary>
 /// A PDF name object (ISO 32000-2 §7.3.5), held as its raw bytes (after <c>#xx</c> decoding). Two names are equal
-/// when their bytes are equal. Names made with <see cref="Get"/> (the generator and the well-known
-/// <see cref="CosNames"/>) are interned; names read from a file are made with <see cref="FromBytes"/>, which reuses
-/// an interned instance when one has the same bytes and otherwise allocates a private one, so untrusted input never
-/// grows the process-wide table.
+/// when their bytes are equal. Names made with <see cref="Get"/> (the generator's fixed names and the well-known
+/// <see cref="CosNames"/>) are interned; names read from a file are made with <see cref="FromBytes"/>, and names that
+/// vary per document with <see cref="FromString"/>. Both reuse an interned instance when one has the same bytes and
+/// otherwise allocate a private one, so neither untrusted input nor generated names grow the process-wide table.
 /// </summary>
 internal sealed class CosName : CosValue, IEquatable<CosName>
 {
@@ -37,8 +37,22 @@ internal sealed class CosName : CosValue, IEquatable<CosName>
     internal static int InternedCount => Interned.Count;
 
     /// <summary>The interned name whose bytes are the UTF-8 encoding of <paramref name="value"/>.</summary>
-    public static CosName Get(string value) =>
-        Interned.GetOrAdd(value, static v => new CosName(v, Encoding.UTF8.GetBytes(v)));
+    /// <exception cref="ArgumentException"><paramref name="value"/> contains a NUL character.</exception>
+    public static CosName Get(string value)
+    {
+        if (value.Contains('\0', StringComparison.Ordinal))
+        {
+            throw new ArgumentException("A name cannot contain a NUL character.", nameof(value));
+        }
+
+        return Interned.GetOrAdd(value, static v => new CosName(v, Encoding.UTF8.GetBytes(v)));
+    }
+
+    /// <summary>
+    /// The name whose bytes are the UTF-8 encoding of <paramref name="value"/>, made as <see cref="FromBytes"/> makes
+    /// it: never added to the intern table. For names that vary per document or come from input.
+    /// </summary>
+    public static CosName FromString(string value) => FromBytes(Encoding.UTF8.GetBytes(value));
 
     /// <summary>
     /// A name with exactly these raw bytes: the interned instance when one has the same bytes, otherwise a new

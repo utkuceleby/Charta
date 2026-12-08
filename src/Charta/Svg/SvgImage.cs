@@ -1,4 +1,4 @@
-using System.Globalization;
+using System.Xml;
 using System.Xml.Linq;
 
 namespace Charta.Svg;
@@ -32,6 +32,9 @@ public sealed class SvgFormatException : Exception
 /// </summary>
 internal sealed class SvgImage
 {
+    /// <summary>How many elements below the root <c>&lt;svg&gt;</c> may enclose any one element.</summary>
+    internal const int MaxDepth = 64;
+
     private static readonly XNamespace Svg = "http://www.w3.org/2000/svg";
 
     private readonly XElement _root;
@@ -60,9 +63,12 @@ internal sealed class SvgImage
         XDocument doc;
         try
         {
-            doc = XDocument.Parse(svg);
+            // A DOCTYPE is skipped rather than processed: no entity expansion, no external fetches.
+            var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Ignore, XmlResolver = null };
+            using var reader = XmlReader.Create(new StringReader(svg), settings);
+            doc = XDocument.Load(reader);
         }
-        catch (System.Xml.XmlException e)
+        catch (XmlException e)
         {
             throw new SvgFormatException("The SVG content is not well-formed XML.", e);
         }
@@ -72,6 +78,8 @@ internal sealed class SvgImage
         {
             throw new SvgFormatException("The root element must be <svg>.");
         }
+
+        CheckDepth(root);
 
         double minX = 0, minY = 0, width, height;
         var viewBox = (string?)root.Attribute("viewBox");
@@ -100,6 +108,34 @@ internal sealed class SvgImage
         }
 
         return new SvgImage(root, minX, minY, width, height);
+    }
+
+    /// <summary>
+    /// Rendering recurses once per element level, so the nesting is bounded up front. Any element inside
+    /// <see cref="MaxDepth"/> nested elements below the root is accepted; one more enclosing level is rejected.
+    /// </summary>
+    private static void CheckDepth(XElement root)
+    {
+        // Each entry carries how many elements below the root enclose it.
+        var pending = new Stack<(XElement Element, int Enclosing)>();
+        foreach (var child in root.Elements())
+        {
+            pending.Push((child, 0));
+        }
+
+        while (pending.Count > 0)
+        {
+            var (element, enclosing) = pending.Pop();
+            if (enclosing > MaxDepth)
+            {
+                throw new SvgFormatException($"SVG elements are nested deeper than {MaxDepth} levels.");
+            }
+
+            foreach (var child in element.Elements())
+            {
+                pending.Push((child, enclosing + 1));
+            }
+        }
     }
 
     /// <summary>Renders into a canvas sized in points, scaling the viewBox to fill it.</summary>
@@ -294,6 +330,6 @@ internal sealed class SvgImage
             end--;
         }
 
-        return double.TryParse(text.AsSpan(0, end), NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+        return SvgNumber.TryParse(text.AsSpan(0, end), out value);
     }
 }

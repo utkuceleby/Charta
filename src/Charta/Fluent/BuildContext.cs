@@ -22,6 +22,27 @@ internal sealed class BuildContext
     private readonly Dictionary<object, PdfImage> _images = [];
     private FontChain? _defaultChain;
 
+    /// <summary>
+    /// The deepest container nesting built into the element tree. Measuring and drawing recurse along
+    /// the tree, so deeper content is replaced by a placeholder that reports a diagnostic.
+    /// </summary>
+    internal const int MaxDepth = 512;
+
+    /// <summary>
+    /// The longest chain of elements, wrappers included, built into the element tree: one container
+    /// can stack any number of wrappers, so the container limit alone does not bound the recursion.
+    /// </summary>
+    internal const int MaxElementDepth = 4096;
+
+    /// <summary>The container nesting level currently being built.</summary>
+    internal int Depth { get; set; }
+
+    /// <summary>The number of elements, wrappers included, above the container currently being built.</summary>
+    internal int ElementDepth { get; set; }
+
+    /// <summary>Set once some content was replaced because it was nested too deeply.</summary>
+    internal bool DepthLimitReached { get; set; }
+
     /// <summary>The page number repeating bands are currently being built for.</summary>
     public int CurrentPage { get; set; } = 1;
 

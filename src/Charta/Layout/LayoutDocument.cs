@@ -468,6 +468,44 @@ internal sealed class LayoutDocument
         }
     }
 
+    // A URI string is 7-bit ASCII; anything else is written as percent-encoded UTF-8 (RFC 3987 §3.1).
+    private static string ToUriAscii(string uri)
+    {
+        var plain = true;
+        foreach (var ch in uri)
+        {
+            if (ch is < ' ' or > '~')
+            {
+                plain = false;
+                break;
+            }
+        }
+
+        if (plain)
+        {
+            return uri;
+        }
+
+        var sb = new StringBuilder(uri.Length + 16);
+        Span<byte> utf8 = stackalloc byte[4];
+        foreach (var rune in uri.EnumerateRunes())
+        {
+            if (rune.Value is >= 0x20 and <= 0x7E)
+            {
+                sb.Append((char)rune.Value);
+                continue;
+            }
+
+            var count = rune.EncodeToUtf8(utf8);
+            for (var i = 0; i < count; i++)
+            {
+                sb.Append('%').Append(utf8[i].ToString("X2", CultureInfo.InvariantCulture));
+            }
+        }
+
+        return sb.ToString();
+    }
+
     private static CosDictionary BuildLinkAnnotation(PageAnnotation annotation, double pageHeight)
     {
         var rect = annotation.Rect;
@@ -486,7 +524,7 @@ internal sealed class LayoutDocument
             dict[CosNames.A] = new CosDictionary
             {
                 [CosNames.S] = CosNames.Uri,
-                [CosNames.Uri] = CosString.FromAscii(uri),
+                [CosNames.Uri] = CosString.FromAscii(ToUriAscii(uri)),
             };
         }
         else if (annotation.DestinationName is { } destination)

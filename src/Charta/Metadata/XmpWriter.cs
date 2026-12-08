@@ -90,8 +90,42 @@ internal static class XmpWriter
         return Encoding.UTF8.GetBytes(sb.ToString());
     }
 
-    private static string Escape(string value) =>
-        value.Replace("&", "&amp;", StringComparison.Ordinal)
-            .Replace("<", "&lt;", StringComparison.Ordinal)
-            .Replace(">", "&gt;", StringComparison.Ordinal);
+    // Characters XML 1.0 cannot hold (most controls, U+FFFE/U+FFFF, unpaired surrogates) are dropped.
+    private static string Escape(string value)
+    {
+        var sb = new StringBuilder(value.Length);
+        for (var i = 0; i < value.Length; i++)
+        {
+            var ch = value[i];
+            if (char.IsHighSurrogate(ch) && i + 1 < value.Length && char.IsLowSurrogate(value[i + 1]))
+            {
+                sb.Append(ch).Append(value[++i]);
+                continue;
+            }
+
+            switch (ch)
+            {
+                case '&':
+                    sb.Append("&amp;");
+                    break;
+                case '<':
+                    sb.Append("&lt;");
+                    break;
+                case '>':
+                    sb.Append("&gt;");
+                    break;
+                case '\t' or '\n' or '\r':
+                    sb.Append(ch);
+                    break;
+                case < ' ' or '\uFFFE' or '\uFFFF':
+                case >= '\uD800' and <= '\uDFFF':
+                    break;
+                default:
+                    sb.Append(ch);
+                    break;
+            }
+        }
+
+        return sb.ToString();
+    }
 }

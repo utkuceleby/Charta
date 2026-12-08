@@ -59,6 +59,7 @@ internal sealed class TextElement : Element
     private readonly IReadOnlyList<StyledSpan> _spans;
     private readonly TextAlignment _alignment;
     private readonly string _fullText;
+    private readonly int[] _spanStarts; // char offset of each span, plus the total length
 
     private List<TextLine>? _lines;
     private double _linesWidth = double.NaN;
@@ -88,6 +89,11 @@ internal sealed class TextElement : Element
         _spans = spans;
         _alignment = alignment;
         _fullText = string.Concat(spans.Select(s => s.Text));
+        _spanStarts = new int[spans.Count + 1];
+        for (var i = 0; i < spans.Count; i++)
+        {
+            _spanStarts[i + 1] = _spanStarts[i] + spans[i].Text.Length;
+        }
     }
 
     public override MeasureResult Measure(in LayoutConstraints constraints)
@@ -535,12 +541,27 @@ internal sealed class TextElement : Element
     /// <summary>Enumerates (spanText, style, sliceStart, sliceEnd) intersections of [start, end) with the spans.</summary>
     private IEnumerable<(string Text, TextStyle Style, int SliceStart, int SliceEnd)> Slices(int start, int end)
     {
-        var offset = 0;
-        foreach (var span in _spans)
+        // Binary search the first span ending after start, then walk forward only to end.
+        var starts = _spanStarts;
+        int lo = 0, hi = _spans.Count;
+        while (lo < hi)
         {
-            var spanStart = offset;
-            var spanEnd = offset + span.Text.Length;
-            offset = spanEnd;
+            var mid = (lo + hi) / 2;
+            if (starts[mid + 1] <= start)
+            {
+                lo = mid + 1;
+            }
+            else
+            {
+                hi = mid;
+            }
+        }
+
+        for (var s = lo; s < _spans.Count && starts[s] < end; s++)
+        {
+            var span = _spans[s];
+            var spanStart = starts[s];
+            var spanEnd = starts[s + 1];
 
             var from = Math.Max(start, spanStart);
             var to = Math.Min(end, spanEnd);

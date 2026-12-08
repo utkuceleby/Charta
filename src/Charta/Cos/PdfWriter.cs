@@ -66,6 +66,9 @@ internal sealed class PdfWriter : IDisposable
         }
     }
 
+    /// <summary>The offset the next byte written will have.</summary>
+    internal long Position => _position;
+
     /// <summary>The object being written, valid for the duration of <see cref="WriteObject"/>; (0, 0) otherwise.</summary>
     internal (int Number, int Generation) CurrentObject { get; private set; }
 

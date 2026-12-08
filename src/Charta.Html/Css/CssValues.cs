@@ -28,23 +28,26 @@ internal static class CssValues
 
         if (text.EndsWith('%'))
         {
-            return percentBasis is { } basis && TryNumber(text[..^1], out var pct) ? basis * pct / 100.0 : null;
+            return percentBasis is { } basis && TryNumber(text[..^1], out var pct) ? Finite(basis * pct / 100.0) : null;
         }
 
         foreach (var (suffix, factor) in Units)
         {
             if (text.EndsWith(suffix, StringComparison.Ordinal) && TryNumber(text[..^suffix.Length], out var n))
             {
-                return suffix switch
+                return Finite(suffix switch
                 {
                     "em" or "rem" => n * emSize,
                     _ => n * factor,
-                };
+                });
             }
         }
 
         return null;
     }
+
+    // A finite number can still overflow once scaled to points.
+    private static double? Finite(double value) => double.IsFinite(value) ? value : null;
 
     // Order matters: "rem" before "em", longer suffixes first where ambiguous.
     private static readonly (string Suffix, double Factor)[] Units =
@@ -59,8 +62,9 @@ internal static class CssValues
         ("pc", 12.0),
     ];
 
-    private static bool TryNumber(string s, out double value) =>
-        double.TryParse(s.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+    /// <summary>Parses a plain number. Infinities, NaN and values out of range are rejected.</summary>
+    internal static bool TryNumber(string s, out double value) =>
+        double.TryParse(s.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out value) && double.IsFinite(value);
 
     /// <summary>Parses a CSS color: #rgb, #rrggbb, rgb()/rgba(), or a named color. Alpha is dropped.</summary>
     public static Color? ParseColor(string? value)

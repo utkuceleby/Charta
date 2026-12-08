@@ -121,4 +121,46 @@ public class TextElementTests
         Assert.Contains("10 774 Td", content, StringComparison.Ordinal);
         Assert.Contains("TJ", content, StringComparison.Ordinal); // A→B kern pair emits a TJ array
     }
+
+    [Fact]
+    public void ManySpans_MeasureInLinearTime()
+    {
+        FontManager.RegisterFont(SyntheticFont.Build());
+        var document = Document.Create(doc => doc.Page(page => page.Content().Text(text =>
+        {
+            for (var i = 0; i < 40_000; i++)
+            {
+                var span = text.Span("x ");
+                if (i % 2 == 1)
+                {
+                    span.Bold();
+                }
+            }
+        })));
+
+        document.GeneratePdf(Stream.Null); // warm-up
+
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        var result = document.GeneratePdf(Stream.Null);
+        stopwatch.Stop();
+
+        Assert.True(result.PageCount >= 1);
+        Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(5), $"40,000 spans took {stopwatch.Elapsed}.");
+    }
+
+    [Fact]
+    public void ManySpans_SliceLikeOneSpan()
+    {
+        // The same text split into many spans of one style must break into the same lines.
+        var style = Style();
+        var whole = new TextElement(string.Concat(Enumerable.Repeat("AB ", 200)), style);
+        var pieces = new TextElement(
+            [.. Enumerable.Range(0, 600).Select(i => new StyledSpan(i % 3 == 0 ? "AB" : i % 3 == 1 ? string.Empty : " ", style))]);
+
+        var expected = whole.Measure(LayoutTestHelpers.Constraints(100, double.PositiveInfinity));
+        var actual = pieces.Measure(LayoutTestHelpers.Constraints(100, double.PositiveInfinity));
+
+        Assert.Equal(expected.Size.Height, actual.Size.Height, 3);
+        Assert.Equal(expected.Size.Width, actual.Size.Width, 3);
+    }
 }

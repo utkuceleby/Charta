@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Charta.Layout;
 using Charta.Layout.Elements;
 
@@ -24,12 +25,33 @@ internal sealed class ContainerImpl : IContainer
 
     public Element Build(BuildContext context)
     {
-        var element = _source?.Invoke(context) ?? (Element)EmptyElement.Instance;
-        for (var i = _wrappers.Count - 1; i >= 0; i--)
+        // The container's own element plus one per wrapper.
+        var elements = _wrappers.Count + 1;
+        context.Depth++;
+        context.ElementDepth += elements;
+        try
         {
-            element = _wrappers[i](context, element);
-        }
+            // Bounding the tree here bounds the Measure/Draw recursion that later follows it.
+            if (context.Depth > BuildContext.MaxDepth ||
+                context.ElementDepth > BuildContext.MaxElementDepth ||
+                !RuntimeHelpers.TryEnsureSufficientExecutionStack())
+            {
+                context.DepthLimitReached = true;
+                return new DepthLimitElement();
+            }
 
-        return element;
+            var element = _source?.Invoke(context) ?? (Element)EmptyElement.Instance;
+            for (var i = _wrappers.Count - 1; i >= 0; i--)
+            {
+                element = _wrappers[i](context, element);
+            }
+
+            return element;
+        }
+        finally
+        {
+            context.Depth--;
+            context.ElementDepth -= elements;
+        }
     }
 }

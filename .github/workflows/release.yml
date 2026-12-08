@@ -1,17 +1,27 @@
 name: Release
 
-# Publishes the NuGet package when a version tag is pushed (e.g. v1.0.0).
-# Requires a NUGET_API_KEY repository secret. The tag must match the <Version> in Charta.csproj.
+# Publishes the NuGet packages when a version tag is pushed (e.g. v1.0.0).
+# The tag must match the <Version> in Charta.csproj. Tests run first in the `test` job; `publish` only
+# starts when they pass and runs in the `release` environment, so configure required reviewers on that
+# environment (Settings > Environments) to put a manual approval in front of every push to NuGet.
+# The API key stays in the NUGET_API_KEY secret (repository or `release` environment level).
+# To move to nuget.org Trusted Publishing (OIDC) instead: add `permissions: id-token: write` to `publish`,
+# exchange the token with NuGet/login, pass its output as the API key, and delete the secret.
 on:
   push:
     tags: ['v*']
 
+permissions:
+  contents: read
+
 jobs:
-  publish:
+  test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           dotnet-version: 10.0.x
 
@@ -19,7 +29,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y fontconfig fonts-dejavu-core
 
       # The PDFFiller tests cross-check their output with pypdf and pdfium; they skip when these are missing.
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.12'
       - name: Install Python test dependencies
@@ -28,6 +38,18 @@ jobs:
       # Gate the release on a green test run so a broken build can never reach NuGet.
       - name: Test
         run: dotnet test -c Release
+
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: 10.0.x
 
       - name: Verify the tag matches the core package version
         run: |

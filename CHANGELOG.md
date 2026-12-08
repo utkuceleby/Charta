@@ -7,6 +7,58 @@ file, and breaking changes require a major version.
 
 ## [1.15.0]
 
+### Security
+
+- **`Charta.Html` 1.14.0** reads untrusted HTML more strictly.
+  - `<img src>` loads only relative paths inside `BasePath`: no absolute, UNC, device or `file:` paths, no `..`
+    escapes, and files up to 50 MB. A reparse point below `BasePath` is refused, which includes a OneDrive
+    placeholder that is not downloaded; load such files through `ResourceResolver`. The new
+    `HtmlRenderOptions.ResourceResolver` supplies image bytes yourself (also limited to 50 MB), and an image that
+    cannot be decoded is reported as a diagnostic instead of thrown.
+  - Links other than `http`, `https` and `mailto` render as plain text with a diagnostic, so relative links become
+    text too. `HtmlRenderOptions.AllowedLinkSchemes` changes the list. Scheme matching is case-insensitive and
+    fragments are still ignored.
+  - Nesting deeper than 256 levels is capped and reported. A `colspan` over 1000 and a `rowspan` over 65534 are
+    clamped, and tables with more than 1000 columns or 65534 rows are capped and reported. Rows of a nested table
+    are no longer repeated in the outer table.
+  - Content directly inside a `display: table` or `display: table-row` element that is not a row or cell is placed in
+    an anonymous row instead of being lost. `<caption>` is now rendered, and `display: none` on a `td` or `tr`
+    hides it.
+  - CSS numbers that are not finite are ignored, and large stylesheets resolve in linear time.
+  - Charta.Html uses AngleSharp 1.11.1.
+- **`Charta` 1.15.0** hardens the writer, the decoders and the layout.
+  - The signature value is written at the offsets recorded while the document was written, and
+    `IPdfSigner.ReserveBytes` must be between 1 and 1,048,576.
+  - PNG decoding is limited to 50 megapixels and 256 MB of pixel data, and throws only `ImageFormatException`.
+  - SVG ignores `DOCTYPE` declarations (entities are not expanded and no external DTD is fetched), refuses groups
+    nested deeper than 64 levels, and ignores numbers that are not finite. An `rgb()` value with a non-finite
+    component no longer parses.
+  - Fluent layouts nested deeper than 512 levels, or with more than 4,096 nested elements, are clipped with a
+    diagnostic instead of overflowing the stack.
+  - GPOS kerning reads each subtable once and is skipped for a font with more than 4,096 pair subtables. Table
+    placement and long rich text are linear in their size.
+  - A table header taller than half the page is drawn on its first page only; shorter headers keep repeating. A
+    `rowspan` is limited to 65,534 rows.
+  - Link targets with non-ASCII characters are percent-encoded. Characters that XMP metadata cannot hold are dropped.
+  - Without an owner password, encryption uses a random one.
+  - New `FontManager.Unregister` removes a registered family and clears the font resolution cache.
+  - System font discovery skips unreadable folders and does not follow linked directories. Subset font names are no
+    longer kept for the lifetime of the process.
+- **`Charta.Signing` 1.8.1** uses `System.Security.Cryptography.Pkcs` 8.0.2. Timestamp requests carry a nonce that
+  the response must echo, responses over 1 MB are refused, and credentials are sent only over https. A new
+  `TimestampAuthorities.Http` overload takes your own `HttpClient`.
+- **`Charta.Shaping.HarfBuzz` 1.5.1** shapes each face of a font collection with its own glyphs, releases shaped
+  fonts together with the font, and computes cluster lengths in one pass.
+- The CI, release and fuzz workflows pin their actions to commit SHAs, run with the least permissions they need and
+  do not persist credentials.
+
+### Upgrade notes
+
+- **`Charta.Signing` 1.8.1:** `TimestampAuthorities.Http` with credentials now throws `ArgumentException` when it is
+  created if the URL is `http`, because credentials are sent only over https.
+- **`Charta.Html` 1.14.0:** a relative `<img src>` is no longer read when `BasePath` is not set (it used to be
+  resolved against the working directory). Set `BasePath` or supply `ResourceResolver`.
+
 ### Added
 
 - **`Charta.PDFFiller` 1.0.0**, a new add-on package that fills existing PDF forms (AcroForm).

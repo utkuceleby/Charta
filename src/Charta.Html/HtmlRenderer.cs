@@ -3,6 +3,7 @@ using AngleSharp.Dom;
 using AngleSharp.Html.Parser;
 using Charta;
 using Charta.Html.Css;
+using Charta.Imaging;
 
 namespace Charta.Html;
 
@@ -16,16 +17,32 @@ internal sealed class HtmlRenderer
     private readonly HtmlRenderOptions _options;
     private readonly StyleResolver _resolver;
     private readonly Action<string> _report;
+    private readonly HashSet<string> _linkSchemes;
+
+    private static readonly string[] DefaultLinkSchemes = ["http", "https", "mailto"];
+
+    // Deeper element trees are skipped: they would exhaust the stack long before they could be laid out.
+    private const int MaxNestingDepth = 256;
+
+    // Span and size limits of the HTML table model.
+    private const int MaxColumnSpan = 1000;
+    private const int MaxRowSpan = 65534;
+    private const int MaxColumns = 1000;
+    private const int MaxRows = 65534;
 
     // The width available to the current container's children, in points; null when unknown. Used to
     // resolve percentage widths. Saved and restored around each block that establishes a new width.
     private double? _basis;
+
+    // How many element levels the walk is currently inside, block and inline alike.
+    private int _depth;
 
     private HtmlRenderer(HtmlRenderOptions options, StyleResolver resolver, Action<string> report)
     {
         _options = options;
         _resolver = resolver;
         _report = report;
+        _linkSchemes = new HashSet<string>(options.AllowedLinkSchemes ?? DefaultLinkSchemes, StringComparer.OrdinalIgnoreCase);
     }
 
     public static void Render(IContainer container, string html, HtmlRenderOptions options)
@@ -68,11 +85,33 @@ internal sealed class HtmlRenderer
 
         renderer._basis = options.ContentWidth;
         var body = (INode?)document.Body ?? document.DocumentElement;
-        renderer.RenderContainerContent(container, body.ChildNodes, root);
+
+        // The body is not a nesting level of its own; its children are the first.
+        renderer.RenderNodes(container, body.ChildNodes, root);
+    }
+
+    /// <summary>Renders an element's content one nesting level deeper, or skips it past the depth limit.</summary>
+    private void RenderContainerContent(IContainer container, IEnumerable<INode> children, ComputedStyle style)
+    {
+        _depth++;
+        try
+        {
+            if (_depth > MaxNestingDepth)
+            {
+                ReportTooDeep();
+                return;
+            }
+
+            RenderNodes(container, children, style);
+        }
+        finally
+        {
+            _depth--;
+        }
     }
 
     /// <summary>Renders a node list into a container: a single text block if all inline, else a column.</summary>
-    private void RenderContainerContent(IContainer container, INodeList children, ComputedStyle style)
+    private void RenderNodes(IContainer container, IEnumerable<INode> children, ComputedStyle style)
     {
         if (AllInline(children))
         {
@@ -84,7 +123,7 @@ internal sealed class HtmlRenderer
         }
     }
 
-    private void RenderBlockFlow(IColumnDescriptor col, INodeList children, ComputedStyle parentStyle)
+    private void RenderBlockFlow(IColumnDescriptor col, IEnumerable<INode> children, ComputedStyle parentStyle)
     {
         var inlineRun = new List<INode>();
 
@@ -159,7 +198,16 @@ internal sealed class HtmlRenderer
                     RenderImage(box, element, style);
                     return;
                 case "a" when element.GetAttribute("href") is { Length: > 0 } href && !href.StartsWith('#'):
-                    RenderContainerContent(box.Hyperlink(href), element.ChildNodes, style);
+                    if (IsAllowedLink(href))
+                    {
+                        RenderContainerContent(box.Hyperlink(href), element.ChildNodes, style);
+                    }
+                    else
+                    {
+                        Report($"link target \"{Truncate(href)}\" is not allowed; rendered as plain text");
+                        RenderContainerContent(box, element.ChildNodes, style);
+                    }
+
                     return;
             }
 
@@ -221,35 +269,54 @@ internal sealed class HtmlRenderer
                 break;
 
             case IElement element:
-                var childStyle = _resolver.Resolve(element, style);
-                if (childStyle.Display == DisplayKind.None)
+                _depth++;
+                try
                 {
-                    return;
-                }
+                    if (_depth > MaxNestingDepth)
+                    {
+                        ReportTooDeep();
+                        return;
+                    }
 
-                var tag = element.LocalName.ToLowerInvariant();
-                if (tag == "br")
-                {
-                    StyleSpan(text.Span("\n"), style);
-                    state.AtLineStart = true;
-                    return;
+                    AppendInlineElement(text, element, style, state);
                 }
-
-                if (tag == "img")
+                finally
                 {
-                    Report("inline <img> is not supported; place it as a block-level element");
-                    return;
-                }
-
-                foreach (var child in element.ChildNodes)
-                {
-                    AppendInline(text, child, childStyle, state);
+                    _depth--;
                 }
 
                 break;
 
             default:
                 break;
+        }
+    }
+
+    private void AppendInlineElement(ITextContentDescriptor text, IElement element, ComputedStyle style, InlineState state)
+    {
+        var childStyle = _resolver.Resolve(element, style);
+        if (childStyle.Display == DisplayKind.None)
+        {
+            return;
+        }
+
+        var tag = element.LocalName.ToLowerInvariant();
+        if (tag == "br")
+        {
+            StyleSpan(text.Span("\n"), style);
+            state.AtLineStart = true;
+            return;
+        }
+
+        if (tag == "img")
+        {
+            Report("inline <img> is not supported; place it as a block-level element");
+            return;
+        }
+
+        foreach (var child in element.ChildNodes)
+        {
+            AppendInline(text, child, childStyle, state);
         }
     }
 
@@ -448,20 +515,75 @@ internal sealed class HtmlRenderer
 
     private void RenderTable(IContainer container, IElement table, ComputedStyle style)
     {
-        var rows = table.QuerySelectorAll("tr").ToList();
-        if (rows.Count == 0)
+        var captions = new List<(IElement Element, ComputedStyle Style)>();
+        foreach (var child in table.Children)
+        {
+            if (child.LocalName == "caption"
+                && _resolver.Resolve(child, style) is { Display: not DisplayKind.None } captionStyle)
+            {
+                captions.Add((child, captionStyle));
+            }
+        }
+
+        var (headerRows, bodyRows) = CollectRows(table, e => _resolver.Resolve(e, style).Display, out var truncated);
+        if (truncated)
+        {
+            Report($"table has more than {MaxRows} rows; the extra rows were dropped");
+        }
+
+        if (captions.Count == 0)
+        {
+            RenderTableGrid(container, headerRows, bodyRows, style);
+            return;
+        }
+
+        // Captions sit above the grid, as with the default caption-side: top.
+        container.Column(col =>
+        {
+            foreach (var (caption, captionStyle) in captions)
+            {
+                RenderContainerContent(ApplyBox(col.Item(), captionStyle), caption.ChildNodes, captionStyle);
+            }
+
+            if (headerRows.Count + bodyRows.Count > 0)
+            {
+                RenderTableGrid(col.Item(), headerRows, bodyRows, style);
+            }
+        });
+    }
+
+    private void RenderTableGrid(
+        IContainer container,
+        List<TableRowSource> headerRows,
+        List<TableRowSource> bodyRows,
+        ComputedStyle style)
+    {
+        if (headerRows.Count + bodyRows.Count == 0)
         {
             return;
         }
 
-        var columnCount = rows.Max(r => r.Children
-            .Count(c => c.LocalName is "td" or "th")
-            + r.Children.Where(c => c.LocalName is "td" or "th")
-                .Sum(c => Math.Max(0, ParseSpan(c, "colspan") - 1)));
-        columnCount = Math.Max(1, columnCount);
+        var header = headerRows.ConvertAll(r => CollectCells(r.Nodes, style));
+        var body = bodyRows.ConvertAll(r => CollectCells(r.Nodes, style));
 
-        var headerRows = table.QuerySelectorAll("thead tr").ToList();
-        var bodyRows = rows.Where(r => !headerRows.Contains(r)).ToList();
+        long widest = 0;
+        foreach (var row in header.Concat(body))
+        {
+            long width = 0;
+            foreach (var cell in row)
+            {
+                width += cell.ColumnSpan;
+            }
+
+            widest = Math.Max(widest, width);
+        }
+
+        if (widest > MaxColumns)
+        {
+            Report($"table has more than {MaxColumns} columns; the extra columns were dropped");
+        }
+
+        var columnCount = (int)Math.Clamp(widest, 1, MaxColumns);
 
         container.Table(t =>
         {
@@ -473,53 +595,241 @@ internal sealed class HtmlRenderer
                 }
             });
 
-            if (headerRows.Count > 0)
+            if (header.Count > 0)
             {
-                t.Header(header =>
+                t.Header(h =>
                 {
-                    foreach (var row in headerRows)
+                    foreach (var row in header)
                     {
-                        EmitRowCells(row, style, () => header.Cell());
+                        EmitRowCells(row, style, columnCount, () => h.Cell());
                     }
                 });
             }
 
-            foreach (var row in bodyRows)
+            foreach (var row in body)
             {
-                EmitRowCells(row, style, () => t.Cell());
+                EmitRowCells(row, style, columnCount, () => t.Cell());
             }
         });
     }
 
-    private void EmitRowCells(IElement row, ComputedStyle parentStyle, Func<ITableCellDescriptor> newCell)
+    /// <summary>
+    /// The table's own rows, in document order: <c>thead</c> rows form the header; rows directly in the
+    /// table, in <c>tbody</c> and in <c>tfoot</c> form the body. Rows of nested tables are not included.
+    /// Display values are the user-agent defaults.
+    /// </summary>
+    internal static (List<TableRowSource> Header, List<TableRowSource> Body) CollectRows(IElement table) =>
+        CollectRows(table, out _);
+
+    /// <inheritdoc cref="CollectRows(IElement)"/>
+    internal static (List<TableRowSource> Header, List<TableRowSource> Body) CollectRows(IElement table, out bool truncated)
     {
-        foreach (var cellEl in row.Children)
+        var defaults = new StyleResolver([], _ => { });
+        var root = new ComputedStyle();
+        return CollectRows(table, e => defaults.Resolve(e, root).Display, out truncated);
+    }
+
+    /// <summary>
+    /// Collects the rows of a table. Children that are neither rows nor row groups are not dropped:
+    /// each run of them becomes an anonymous row, as in CSS 2.1 §17.2.1. At most <see cref="MaxRows"/>
+    /// rows are kept; <paramref name="truncated"/> tells whether more were present.
+    /// </summary>
+    private static (List<TableRowSource> Header, List<TableRowSource> Body) CollectRows(
+        IElement table,
+        Func<IElement, DisplayKind> display,
+        out bool truncated)
+    {
+        var header = new List<TableRowSource>();
+        var body = new List<TableRowSource>();
+        var dropped = false;
+
+        void Add(List<TableRowSource> target, TableRowSource row)
         {
-            if (cellEl.LocalName is not ("td" or "th"))
+            if (header.Count + body.Count < MaxRows)
             {
-                continue;
+                target.Add(row);
+            }
+            else
+            {
+                dropped = true;
+            }
+        }
+
+        void Collect(INodeList nodes, List<TableRowSource> target, bool inTable)
+        {
+            var run = new List<INode>();
+
+            void Flush()
+            {
+                if (run.Exists(HasVisibleInline))
+                {
+                    Add(target, new TableRowSource(null, run));
+                    run = [];
+                }
+                else
+                {
+                    run.Clear();
+                }
             }
 
-            var cellStyle = _resolver.Resolve(cellEl, parentStyle);
+            foreach (var node in nodes)
+            {
+                if (dropped)
+                {
+                    return;
+                }
+
+                if (node is IElement element)
+                {
+                    var part = Classify(element, display(element));
+                    if (part == TablePart.Skip || (part == TablePart.Caption && inTable))
+                    {
+                        continue;
+                    }
+
+                    if (part == TablePart.Row)
+                    {
+                        Flush();
+                        Add(target, new TableRowSource(element, element.ChildNodes));
+                        continue;
+                    }
+
+                    if (part is TablePart.Header or TablePart.Group && inTable)
+                    {
+                        Flush();
+                        Collect(element.ChildNodes, part == TablePart.Header ? header : body, inTable: false);
+                        continue;
+                    }
+                }
+
+                run.Add(node);
+            }
+
+            Flush();
+        }
+
+        Collect(table.ChildNodes, body, inTable: true);
+        truncated = dropped;
+        return (header, body);
+    }
+
+    /// <summary>
+    /// The cells of a row. A run of content that is not a cell becomes one anonymous cell, so nothing
+    /// inside a row is dropped.
+    /// </summary>
+    private List<TableCellSource> CollectCells(IEnumerable<INode> nodes, ComputedStyle tableStyle)
+    {
+        var cells = new List<TableCellSource>();
+        var run = new List<INode>();
+
+        void Flush()
+        {
+            if (run.Exists(HasVisibleInline))
+            {
+                cells.Add(new TableCellSource(tableStyle, run, 1, 1, Anonymous: true));
+                run = [];
+            }
+            else
+            {
+                run.Clear();
+            }
+        }
+
+        foreach (var node in nodes)
+        {
+            if (node is IElement element)
+            {
+                var cellStyle = _resolver.Resolve(element, tableStyle);
+                var part = Classify(element, cellStyle.Display);
+                if (part == TablePart.Skip)
+                {
+                    continue;
+                }
+
+                if (part == TablePart.Cell)
+                {
+                    Flush();
+                    cells.Add(new TableCellSource(
+                        cellStyle,
+                        element.ChildNodes,
+                        ParseSpan(element, "colspan", MaxColumnSpan),
+                        ParseSpan(element, "rowspan", MaxRowSpan),
+                        Anonymous: false));
+                    continue;
+                }
+            }
+
+            run.Add(node);
+        }
+
+        Flush();
+        return cells;
+    }
+
+    /// <summary>The role of a table's descendant: by tag for HTML table elements, otherwise by display.</summary>
+    private static TablePart Classify(IElement element, DisplayKind display)
+    {
+        if (element.LocalName is "script" or "style" or "template" or "colgroup" or "col"
+            || display == DisplayKind.None)
+        {
+            return TablePart.Skip;
+        }
+
+        return element.LocalName switch
+        {
+            "thead" => TablePart.Header,
+            "tbody" or "tfoot" => TablePart.Group,
+            "tr" => TablePart.Row,
+            "td" or "th" => TablePart.Cell,
+            "caption" => TablePart.Caption,
+            _ => display switch
+            {
+                DisplayKind.TableRowGroup => TablePart.Group,
+                DisplayKind.TableRow => TablePart.Row,
+                DisplayKind.TableCell => TablePart.Cell,
+                _ => TablePart.Other,
+            },
+        };
+    }
+
+    private void EmitRowCells(List<TableCellSource> cells, ComputedStyle tableStyle, int columnCount, Func<ITableCellDescriptor> newCell)
+    {
+        var column = 0;
+        foreach (var source in cells)
+        {
+            // Only a row wider than the column limit gets here: its extra cells are dropped rather than
+            // wrapped onto a new row.
+            if (column >= columnCount)
+            {
+                break;
+            }
+
             var cell = newCell();
-            var colspan = ParseSpan(cellEl, "colspan");
-            var rowspan = ParseSpan(cellEl, "rowspan");
+            var colspan = Math.Min(source.ColumnSpan, columnCount - column);
+            column += colspan;
             if (colspan > 1)
             {
                 cell.ColumnSpan(colspan);
             }
 
-            if (rowspan > 1)
+            if (source.RowSpan > 1)
             {
-                cell.RowSpan(rowspan);
+                cell.RowSpan(source.RowSpan);
+            }
+
+            if (source.Anonymous)
+            {
+                RenderContainerContent(cell.Padding(3), source.Nodes, tableStyle);
+                continue;
             }
 
             // A default cell padding keeps text off the gridlines; author padding overrides it.
+            var cellStyle = source.Style;
             IContainer content = cellStyle is { PaddingTop: 0, PaddingRight: 0, PaddingBottom: 0, PaddingLeft: 0 }
                 ? cell.Padding(3)
                 : cell;
             content = ApplyBox(content, cellStyle);
-            RenderContainerContent(content, cellEl.ChildNodes, cellStyle);
+            RenderContainerContent(content, source.Nodes, cellStyle);
         }
     }
 
@@ -530,6 +840,12 @@ internal sealed class HtmlRenderer
         if (LoadImage(src) is not { } bytes)
         {
             Report($"could not load <img src=\"{Truncate(src)}\">");
+            return;
+        }
+
+        if (!CanDecode(bytes))
+        {
+            Report($"could not decode <img src=\"{Truncate(src)}\">");
             return;
         }
 
@@ -562,11 +878,30 @@ internal sealed class HtmlRenderer
             return null;
         }
 
-        var path = _options.BasePath is { Length: > 0 } bp && !Path.IsPathRooted(src)
-            ? Path.Combine(bp, src)
-            : src;
+        if (_options.ResourceResolver is { } resolve)
+        {
+            return resolve(src) is { LongLength: <= ContainedFileReader.MaxBytes } bytes ? bytes : null;
+        }
 
-        return File.Exists(path) ? File.ReadAllBytes(path) : null;
+        return ContainedFileReader.TryRead(_options.BasePath, src);
+    }
+
+    /// <summary>
+    /// Decodes the image in a throwaway document, so bytes Charta cannot read are reported here
+    /// instead of failing the whole document later.
+    /// </summary>
+    private static bool CanDecode(byte[] bytes)
+    {
+        try
+        {
+            Document.Create(d => d.Page(p => p.Content().Image(bytes)))
+                .GeneratePdf(Stream.Null, new PdfSaveOptions { Compress = false });
+            return true;
+        }
+        catch (ImageFormatException)
+        {
+            return false;
+        }
     }
 
     /// <summary>Turns a percentage width into an absolute one against the current basis, if known.</summary>
@@ -641,7 +976,7 @@ internal sealed class HtmlRenderer
     private static bool IsBlockLevel(DisplayKind display) => display
         is DisplayKind.Block or DisplayKind.ListItem or DisplayKind.Table or DisplayKind.InlineBlock or DisplayKind.Flex;
 
-    private static bool AllInline(INodeList nodes)
+    private static bool AllInline(IEnumerable<INode> nodes)
     {
         foreach (var node in nodes)
         {
@@ -662,8 +997,9 @@ internal sealed class HtmlRenderer
         _ => false,
     };
 
-    private static int ParseSpan(IElement element, string attribute) =>
-        int.TryParse(element.GetAttribute(attribute), out var n) && n > 0 ? n : 1;
+    /// <summary>A span attribute clamped to [1, <paramref name="max"/>]; missing or invalid values are 1.</summary>
+    private static int ParseSpan(IElement element, string attribute, int max) =>
+        int.TryParse(element.GetAttribute(attribute), out var n) && n > 0 ? Math.Min(n, max) : 1;
 
     private static string? MapFamily(string? family)
     {
@@ -748,7 +1084,16 @@ internal sealed class HtmlRenderer
         }
     }
 
+    /// <summary>
+    /// Whether <paramref name="href"/> is an absolute URI with an allowed scheme. Relative targets
+    /// have nothing to resolve against in a PDF, so they are not linked either.
+    /// </summary>
+    private bool IsAllowedLink(string href) =>
+        Uri.TryCreate(href, UriKind.Absolute, out var uri) && _linkSchemes.Contains(uri.Scheme);
+
     private void Report(string message) => _report(message);
+
+    private void ReportTooDeep() => Report($"elements nested deeper than {MaxNestingDepth} levels were skipped");
 
     private static string Truncate(string? s) => s is null ? string.Empty : s.Length <= 40 ? s : s[..40] + "…";
 
@@ -757,5 +1102,27 @@ internal sealed class HtmlRenderer
         public bool AtLineStart = true;
 
         public bool WroteAnything;
+    }
+
+    /// <summary>A table row: a row element, or (with no element) an anonymous row around other content.</summary>
+    internal sealed record TableRowSource(IElement? Element, IEnumerable<INode> Nodes);
+
+    /// <summary>A table cell, or an anonymous cell around content that is not a cell.</summary>
+    private sealed record TableCellSource(
+        ComputedStyle Style,
+        IEnumerable<INode> Nodes,
+        int ColumnSpan,
+        int RowSpan,
+        bool Anonymous);
+
+    private enum TablePart
+    {
+        Skip,
+        Header,
+        Group,
+        Row,
+        Cell,
+        Caption,
+        Other,
     }
 }

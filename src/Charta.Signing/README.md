@@ -37,8 +37,23 @@ var tsa = TimestampAuthorities.Http(new Uri("https://freetsa.org/tsr"));
 var signer = PdfSigners.FromCertificate(cert, timestampAuthority: tsa);
 ```
 
-`TimestampAuthorities.Http` posts to any RFC 3161 HTTP TSA (optionally with basic auth). To route
-through an offline TSA, a queue, or a captured response, implement `ITimestampAuthority` yourself —
+`TimestampAuthorities.Http` posts to any RFC 3161 HTTP TSA (optionally with basic auth). Basic
+credentials are only accepted for `https` URLs; passing them with a plain `http` URL throws an
+`ArgumentException`. Responses larger than 1 MB (1,048,576 bytes) are rejected with an
+`HttpRequestException`, and every request carries a fresh random nonce that the response must echo.
+
+The default overload uses a shared `HttpClient` with the framework's default timeout. To set your own
+timeout, proxy or handler, pass a client:
+
+```csharp
+var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+var tsa = TimestampAuthorities.Http(new Uri("https://tsa.example.com/tsr"), "user", "secret", http);
+```
+
+The client is not disposed by Charta. Redirects follow the supplied client's policy; if credentials must
+never follow a redirect, pass a client created with `AllowAutoRedirect = false`.
+
+To route through an offline TSA, a queue, or a captured response, implement `ITimestampAuthority` yourself —
 it takes a DER `TimeStampReq` and returns the DER `TimeStampResp`.
 
 ## License

@@ -147,12 +147,12 @@ internal sealed class PdfFont
         {
             // The whole font, cmap included; not a subset, so the name carries no tag (§9.9.2).
             program = _font.ToStandaloneFont();
-            baseFont = CosName.Get(_font.PostScriptName);
+            baseFont = CosName.FromString(_font.PostScriptName);
         }
         else
         {
             program = TrueTypeSubsetter.CreateSubset(_font, GlyphClosure.Compute(_font, _usedGlyphs));
-            baseFont = CosName.Get(SubsetTag(program) + "+" + _font.PostScriptName);
+            baseFont = CosName.FromString(SubsetTag(program) + "+" + _font.PostScriptName);
         }
 
         var fontFile = new CosStream(program);

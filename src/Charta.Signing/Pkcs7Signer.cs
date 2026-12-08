@@ -83,6 +83,7 @@ internal sealed class Pkcs7Signer : IPdfSigner
         var request = Rfc3161TimestampRequest.CreateFromSignerInfo(
             signerInfo,
             HashAlgorithmName.SHA256,
+            nonce: CreateNonce(),
             requestSignerCertificates: true);
 
         var responseBytes = tsa.RequestTimestamp(request.Encode());
@@ -91,6 +92,17 @@ internal sealed class Pkcs7Signer : IPdfSigner
         // The attribute value is the TimeStampToken (a CMS ContentInfo).
         var tokenBytes = token.AsSignedCms().Encode();
         signerInfo.AddUnsignedAttribute(new AsnEncodedData(SignatureTimeStampOid, tokenBytes));
+    }
+
+    /// <summary>
+    /// Eight random bytes for the request nonce. It travels as a DER INTEGER, so the leading byte is kept
+    /// non-zero with its top bit clear: the encoded value is then exactly eight bytes with no sign padding.
+    /// </summary>
+    private static byte[] CreateNonce()
+    {
+        var nonce = RandomNumberGenerator.GetBytes(8);
+        nonce[0] = (byte)((nonce[0] & 0x3F) | 0x40);
+        return nonce;
     }
 
     /// <summary>ESSCertIDv2 with the SHA-256 hash of the certificate (default hash algorithm, no issuerSerial).</summary>

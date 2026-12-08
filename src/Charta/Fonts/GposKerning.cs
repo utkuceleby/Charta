@@ -6,10 +6,21 @@ namespace Charta.Fonts;
 /// Pair-adjustment kerning from the GPOS table (OpenType 'kern' feature, lookup type 2, both
 /// glyph-pair and class-based subtables, including type-9 extension wrappers). Script and language
 /// systems are intentionally ignored — every 'kern' feature applies, the right default for the
-/// simple shaper. Kerning is decoration: malformed GPOS data disables it instead of failing.
+/// simple shaper. Kerning is decoration: malformed GPOS data disables it instead of failing, and so does a table
+/// with more than <see cref="MaxSubtables"/> distinct pair-adjustment subtables.
 /// </summary>
 internal sealed class GposKerning
 {
+    /// <summary>The most distinct pair-adjustment subtables a font may have before its kerning is ignored.</summary>
+    internal const int MaxSubtables = 4096;
+
+    /// <summary>
+    /// The most records (feature lookup indices, lookup subtable entries, coverage and class ranges) read while
+    /// collecting the subtables. A table that needs more is ignored like one with too many subtables: offsets that
+    /// overlap each other escape the de-duplication, so the reading itself needs a bound.
+    /// </summary>
+    internal const int MaxRecordsRead = 262_144;
+
     private const ushort PairAdjustmentLookup = 2;
     private const ushort ExtensionLookup = 9;
     private const ushort XAdvanceFlag = 0x0004;
@@ -23,18 +34,20 @@ internal sealed class GposKerning
         _pairPosSubtables = pairPosSubtables;
     }
 
-    /// <summary>Null when the font has no GPOS 'kern' feature (or the table is unreadable).</summary>
-    public static GposKerning? TryCreate(SfntFont font)
-    {
-        if (!font.TryGetTable("GPOS", out var gpos))
-        {
-            return null;
-        }
+    /// <summary>The number of distinct pair-adjustment subtables consulted per glyph pair.</summary>
+    internal int SubtableCount => _pairPosSubtables.Count;
 
+    /// <summary>Null when the font has no GPOS 'kern' feature (or the table is unreadable).</summary>
+    public static GposKerning? TryCreate(SfntFont font) =>
+        font.TryGetTable("GPOS", out var gpos) ? TryCreate(gpos) : null;
+
+    /// <summary>Null when the table has no usable 'kern' feature, is unreadable, or is too large to read.</summary>
+    internal static GposKerning? TryCreate(ReadOnlyMemory<byte> gpos)
+    {
         try
         {
             var subtables = CollectPairPosSubtables(gpos);
-            return subtables.Count == 0 ? null : new GposKerning(gpos, subtables);
+            return subtables is null or { Count: 0 } ? null : new GposKerning(gpos, subtables);
         }
         catch (FontFormatException)
         {
@@ -42,28 +55,41 @@ internal sealed class GposKerning
         }
     }
 
-    private static List<int> CollectPairPosSubtables(ReadOnlyMemory<byte> gpos)
+    /// <summary>
+    /// The pair-adjustment subtables of every 'kern' lookup, in order of first appearance. Features, lookups and
+    /// subtables reached through several records are read once, and a subtable whose range-based coverage or class
+    /// definitions are not sorted is left out (lookups binary-search them). Null when there are more than
+    /// <see cref="MaxSubtables"/> subtables or reading them takes more than <see cref="MaxRecordsRead"/> records.
+    /// </summary>
+    private static List<int>? CollectPairPosSubtables(ReadOnlyMemory<byte> gpos)
     {
         var span = gpos.Span;
         var reader = new SfntReader(span) { Position = 6 };
         var featureListOffset = reader.ReadUInt16();
         var lookupListOffset = reader.ReadUInt16();
+        var budget = MaxRecordsRead;
 
         // Collect the lookup indices of every 'kern' feature.
         var lookupIndices = new SortedSet<ushort>();
+        var features = new HashSet<int>();
         reader.Position = featureListOffset;
         var featureCount = reader.ReadUInt16();
         for (var i = 0; i < featureCount; i++)
         {
             var tag = reader.ReadUInt32();
             var featureOffset = reader.ReadUInt16();
-            if (tag != 0x6B65726E) // 'kern'
+            if (tag != 0x6B65726E || !features.Add(featureOffset)) // 'kern', each feature table once
             {
                 continue;
             }
 
             var feature = new SfntReader(span) { Position = featureListOffset + featureOffset + 2 };
             var indexCount = feature.ReadUInt16();
+            if ((budget -= indexCount) < 0)
+            {
+                return null;
+            }
+
             for (var j = 0; j < indexCount; j++)
             {
                 lookupIndices.Add(feature.ReadUInt16());
@@ -71,6 +97,9 @@ internal sealed class GposKerning
         }
 
         var subtables = new List<int>();
+        var lookups = new HashSet<int>();
+        var distinctSubtables = new HashSet<int>();
+        var sortedRanges = new Dictionary<int, bool>();
         reader.Position = lookupListOffset;
         var lookupCount = reader.ReadUInt16();
         foreach (var index in lookupIndices)
@@ -82,32 +111,129 @@ internal sealed class GposKerning
 
             reader.Position = lookupListOffset + 2 + index * 2;
             var lookupOffset = lookupListOffset + reader.ReadUInt16();
+            if (!lookups.Add(lookupOffset))
+            {
+                continue;
+            }
 
             var lookup = new SfntReader(span) { Position = lookupOffset };
             var lookupType = lookup.ReadUInt16();
             lookup.Skip(2); // lookupFlag
             var subtableCount = lookup.ReadUInt16();
+            if ((budget -= subtableCount) < 0)
+            {
+                return null;
+            }
+
             for (var s = 0; s < subtableCount; s++)
             {
                 var subtableOffset = lookupOffset + lookup.ReadUInt16();
+                int pairPos;
                 if (lookupType == PairAdjustmentLookup)
                 {
-                    subtables.Add(subtableOffset);
+                    pairPos = subtableOffset;
                 }
                 else if (lookupType == ExtensionLookup)
                 {
                     var extension = new SfntReader(span) { Position = subtableOffset + 2 };
                     var extensionType = extension.ReadUInt16();
-                    var extensionOffset = extension.ReadUInt32();
-                    if (extensionType == PairAdjustmentLookup && extensionOffset <= int.MaxValue)
+                    var target = (long)subtableOffset + extension.ReadUInt32();
+                    if (extensionType != PairAdjustmentLookup || target >= span.Length)
                     {
-                        subtables.Add(subtableOffset + (int)extensionOffset);
+                        continue;
                     }
+
+                    pairPos = (int)target;
+                }
+                else
+                {
+                    continue;
+                }
+
+                if (!distinctSubtables.Add(pairPos))
+                {
+                    continue;
+                }
+
+                if (distinctSubtables.Count > MaxSubtables)
+                {
+                    return null;
+                }
+
+                switch (HasSortedRanges(span, pairPos, sortedRanges, ref budget))
+                {
+                    case null:
+                        return null;
+                    case true:
+                        subtables.Add(pairPos);
+                        break;
                 }
             }
         }
 
         return subtables;
+    }
+
+    /// <summary>
+    /// Whether the subtable's format-2 coverage and class definitions list their ranges in ascending, non-overlapping
+    /// order. False for an unreadable subtable too (it could never adjust anything); null once the budget runs out.
+    /// Results are remembered per table offset, since subtables often share them.
+    /// </summary>
+    private static bool? HasSortedRanges(ReadOnlySpan<byte> span, int subtable, Dictionary<int, bool> known, ref int budget)
+    {
+        try
+        {
+            var reader = new SfntReader(span) { Position = subtable };
+            var posFormat = reader.ReadUInt16();
+            var coverageSorted = RangesSorted(span, subtable + reader.ReadUInt16(), known, ref budget);
+            if (coverageSorted != true || posFormat != 2)
+            {
+                return coverageSorted;
+            }
+
+            reader.Skip(4); // valueFormat1, valueFormat2
+            var classDef1 = subtable + reader.ReadUInt16();
+            var classDef2 = subtable + reader.ReadUInt16();
+            var class1Sorted = RangesSorted(span, classDef1, known, ref budget);
+            return class1Sorted != true ? class1Sorted : RangesSorted(span, classDef2, known, ref budget);
+        }
+        catch (FontFormatException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Coverage and ClassDef format 2 share the layout: format, rangeCount, then (start, end, value) records.</summary>
+    private static bool? RangesSorted(ReadOnlySpan<byte> span, int table, Dictionary<int, bool> known, ref int budget)
+    {
+        if (known.TryGetValue(table, out var sorted))
+        {
+            return sorted;
+        }
+
+        var reader = new SfntReader(span) { Position = table };
+        sorted = true;
+        if (reader.ReadUInt16() == 2)
+        {
+            var rangeCount = reader.ReadUInt16();
+            if ((budget -= rangeCount) < 0)
+            {
+                return null;
+            }
+
+            var previousEnd = -1;
+            for (var i = 0; i < rangeCount && sorted; i++)
+            {
+                var start = reader.ReadUInt16();
+                var end = reader.ReadUInt16();
+                reader.Skip(2);
+                sorted = start > previousEnd && end >= start;
+                previousEnd = end;
+            }
+        }
+
+        known[table] = sorted;
+        return sorted;
     }
 
     /// <summary>X-advance adjustment (font units) applied to <paramref name="left"/> when followed by <paramref name="right"/>.</summary>
@@ -251,12 +377,23 @@ internal sealed class GposKerning
 
         if (format == 2)
         {
-            for (var i = 0; i < count; i++)
+            // Ranges were checked to be sorted when the subtable was collected.
+            int lo = 0, hi = count - 1;
+            while (lo <= hi)
             {
-                var rangeStart = coverage + 4 + i * 6;
+                var mid = (lo + hi) / 2;
+                var rangeStart = coverage + 4 + mid * 6;
                 var start = BinaryPrimitives.ReadUInt16BigEndian(Slice(span, rangeStart, 2));
                 var end = BinaryPrimitives.ReadUInt16BigEndian(Slice(span, rangeStart + 2, 2));
-                if (glyph >= start && glyph <= end)
+                if (glyph < start)
+                {
+                    hi = mid - 1;
+                }
+                else if (glyph > end)
+                {
+                    lo = mid + 1;
+                }
+                else
                 {
                     var startCoverageIndex = BinaryPrimitives.ReadUInt16BigEndian(Slice(span, rangeStart + 4, 2));
                     return startCoverageIndex + glyph - start;
@@ -288,13 +425,23 @@ internal sealed class GposKerning
 
         if (format == 2)
         {
-            var rangeCount = reader.ReadUInt16();
-            for (var i = 0; i < rangeCount; i++)
+            // Ranges were checked to be sorted when the subtable was collected.
+            int lo = 0, hi = reader.ReadUInt16() - 1;
+            while (lo <= hi)
             {
-                var rangeStart = classDef + 4 + i * 6;
+                var mid = (lo + hi) / 2;
+                var rangeStart = classDef + 4 + mid * 6;
                 var start = BinaryPrimitives.ReadUInt16BigEndian(Slice(span, rangeStart, 2));
                 var end = BinaryPrimitives.ReadUInt16BigEndian(Slice(span, rangeStart + 2, 2));
-                if (glyph >= start && glyph <= end)
+                if (glyph < start)
+                {
+                    hi = mid - 1;
+                }
+                else if (glyph > end)
+                {
+                    lo = mid + 1;
+                }
+                else
                 {
                     return BinaryPrimitives.ReadUInt16BigEndian(Slice(span, rangeStart + 4, 2));
                 }

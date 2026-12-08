@@ -117,6 +117,10 @@ page.Content().Canvas(300, 120, canvas =>
 });
 ```
 
+Limits: a PNG may hold at most 50 megapixels and inflate to at most 256 MB. SVG groups nest at most 64
+levels deep, and a `DOCTYPE` is ignored (no entities are expanded). Layouts nested deeper than 512
+containers, or with more than 4,096 elements, are clipped with a diagnostic.
+
 ### PDF/A archival compliance
 
 Target PDF/A-2b for long-term archival — embedded sRGB output intent, pdfaid metadata, embedded
@@ -198,6 +202,8 @@ Document.Create(doc => /* ... */)
     });
 ```
 
+If `OwnerPassword` is omitted, a random owner password is used, so the user password cannot lift the permissions.
+
 Encryption cannot be combined with a signature or a PDF/A / PDF/UA level (those forbid it), and
 encrypted output is not byte-reproducible — fresh random salts and keys are generated each time.
 
@@ -219,8 +225,9 @@ Document.Create(doc => doc.Page(page => page.Content().Html("""
 ```
 
 Covers block flow, inline styling, lists, tables (with colspan/rowspan), rules, and images, with
-type/`.class`/`#id` selectors. See the [package readme](src/Charta.Html/README.md) for the full
-support matrix.
+type/`.class`/`#id` selectors. Image files are read only under `HtmlRenderOptions.BasePath` (or
+supplied by your own `ResourceResolver`); `data:` URIs always work. See the
+[package readme](src/Charta.Html/README.md) for the full support matrix.
 
 ### Fill existing PDF forms
 

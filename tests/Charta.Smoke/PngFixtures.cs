@@ -77,6 +77,22 @@ internal static class PngFixtures
         return builder.ToArray();
     }
 
+    /// <summary>A PNG with the given header fields and one IDAT holding <paramref name="idatPayload"/> verbatim.</summary>
+    public static byte[] BuildRaw(int width, int height, byte bitDepth, byte colorType, byte[] idatPayload)
+    {
+        var builder = new BigEndianBuilder()
+            .Bytes([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+
+        var ihdr = new BigEndianBuilder()
+            .U32((uint)width).U32((uint)height)
+            .U8(bitDepth).U8(colorType).U8(0).U8(0).U8(0)
+            .ToArray();
+        Chunk(builder, "IHDR", ihdr);
+        Chunk(builder, "IDAT", idatPayload);
+        Chunk(builder, "IEND", []);
+        return builder.ToArray();
+    }
+
     private static void Chunk(BigEndianBuilder builder, string type, byte[] data)
     {
         builder.U32((uint)data.Length);

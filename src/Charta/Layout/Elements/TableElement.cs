@@ -53,6 +53,8 @@ internal sealed class TableElement : Element
 
     private int _nextBand;
     private double _pageCapacity;
+    private bool _drawsHeader;
+    private int _headerDecisionBand = -1;
 
     // Caches keyed by the resolved total width (tables are almost always laid out at one width).
     private double _cachedWidth = double.NaN;
@@ -76,20 +78,26 @@ internal sealed class TableElement : Element
 
     private void BuildBands(int rowCount)
     {
-        // A boundary below row r is blocked when some cell spans across it.
-        var blocked = new bool[rowCount];
+        // A boundary below row r is blocked when some cell spans across it: count the spans open
+        // across each boundary (+1 where a span starts, -1 past its last crossed boundary).
+        var openSpans = new int[rowCount + 1];
         foreach (var cell in _cells)
         {
-            for (var r = cell.Row; r < cell.Row + cell.RowSpan - 1; r++)
+            if (cell.RowSpan > 1)
             {
-                blocked[r] = true;
+                openSpans[cell.Row]++;
+                openSpans[cell.Row + cell.RowSpan - 1]--;
             }
         }
 
+        var bandOfRow = new int[rowCount];
         var start = 0;
+        var open = 0;
         for (var r = 0; r < rowCount; r++)
         {
-            if (!blocked[r])
+            open += openSpans[r];
+            bandOfRow[r] = _bands.Count;
+            if (open == 0)
             {
                 _bands.Add((start, r, []));
                 start = r + 1;
@@ -98,8 +106,7 @@ internal sealed class TableElement : Element
 
         foreach (var cell in _cells)
         {
-            var band = _bands.FindIndex(b => b.StartRow <= cell.Row && cell.Row <= b.EndRow);
-            _bands[band].Cells.Add(cell);
+            _bands[bandOfRow[cell.Row]].Cells.Add(cell);
         }
     }
 
@@ -107,7 +114,10 @@ internal sealed class TableElement : Element
     {
         EnsureLayout(constraints.AvailableWidth);
         var totalWidth = _columnWidths.Sum();
-        var bodyAvailable = constraints.AvailableHeight - _headerHeight;
+
+        DecideHeader(constraints.AvailableHeight);
+        var headerHeight = _drawsHeader ? _headerHeight : 0;
+        var bodyAvailable = constraints.AvailableHeight - headerHeight;
         _pageCapacity = Math.Max(_pageCapacity, bodyAvailable);
 
         if (_nextBand >= _bands.Count)
@@ -133,9 +143,30 @@ internal sealed class TableElement : Element
         }
 
         return band == _bands.Count
-            ? MeasureResult.Complete(totalWidth, _headerHeight + y)
-            : MeasureResult.Partial(totalWidth, _headerHeight + y);
+            ? MeasureResult.Complete(totalWidth, headerHeight + y)
+            : MeasureResult.Partial(totalWidth, headerHeight + y);
     }
+
+    /// <summary>
+    /// One decision per page, keyed by the first band still to draw. Parents re-measure with the
+    /// tighter bounds they pass to Draw; those measures may keep the header but never drop it.
+    /// </summary>
+    private void DecideHeader(double availableHeight)
+    {
+        if (_headerDecisionBand != _nextBand)
+        {
+            _headerDecisionBand = _nextBand;
+            _drawsHeader = false;
+        }
+
+        _drawsHeader |= _headerCells.Count > 0 && (_nextBand == 0 || RepeatsHeader(availableHeight));
+    }
+
+    /// <summary>
+    /// The header always opens the table; continuation pages repeat it only while it leaves at least
+    /// half of the page to the body, so a tall header cannot multiply the page count.
+    /// </summary>
+    private bool RepeatsHeader(double availableHeight) => _headerHeight <= availableHeight / 2;
 
     public override void Draw(DrawingContext context, in LayoutRect bounds)
     {
@@ -145,8 +176,14 @@ internal sealed class TableElement : Element
             return;
         }
 
+        if (_headerDecisionBand != _nextBand)
+        {
+            // Drawn without a measure for this page: decide from the bounds given.
+            DecideHeader(bounds.Height);
+        }
+
         var y = bounds.Y;
-        if (_headerCells.Count > 0)
+        if (_drawsHeader)
         {
             DrawHeader(context, bounds.X, y);
             y += _headerHeight;

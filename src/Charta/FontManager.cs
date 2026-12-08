@@ -34,6 +34,17 @@ public static class FontManager
         Registry.Register(path);
     }
 
+    /// <summary>
+    /// Removes every registered face of the family, matched case-insensitively as resolution matches it. Documents
+    /// built afterwards resolve the family again, from the operating system's fonts when it is installed there.
+    /// Returns whether any face was removed.
+    /// </summary>
+    public static bool Unregister(string familyName)
+    {
+        ArgumentNullException.ThrowIfNull(familyName);
+        return Registry.Unregister(familyName);
+    }
+
     internal static FontFace? Resolve(string familyName, int weight, bool italic) =>
         Registry.Resolve(familyName, weight, italic);
 

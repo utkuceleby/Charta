@@ -70,7 +70,7 @@ internal sealed class PageResources
             var fonts = new CosDictionary();
             foreach (var (_, entry) in _fonts)
             {
-                fonts[CosName.Get(entry.Name)] = entry.Reference;
+                fonts[CosName.FromString(entry.Name)] = entry.Reference;
             }
 
             resources[CosNames.Font] = fonts;
@@ -81,7 +81,7 @@ internal sealed class PageResources
             var xObjects = new CosDictionary();
             foreach (var (_, entry) in _images)
             {
-                xObjects[CosName.Get(entry.Name)] = entry.Reference;
+                xObjects[CosName.FromString(entry.Name)] = entry.Reference;
             }
 
             resources[CosNames.XObject] = xObjects;

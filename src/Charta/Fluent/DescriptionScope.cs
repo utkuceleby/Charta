@@ -11,8 +11,9 @@ internal static class DescriptionScope
 
     public static IDisposable Begin(DocumentDescriptor descriptor)
     {
+        var scope = new Scope(_current);
         _current = descriptor;
-        return new Scope();
+        return scope;
     }
 
     public static void MarkUsesTotalPages()
@@ -23,8 +24,10 @@ internal static class DescriptionScope
         }
     }
 
-    private sealed class Scope : IDisposable
+    // Restores the enclosing description, so a document generated while another is being described
+    // (an add-on rendering into a scratch document, say) leaves the outer one's flags intact.
+    private sealed class Scope(DocumentDescriptor? previous) : IDisposable
     {
-        public void Dispose() => _current = null;
+        public void Dispose() => _current = previous;
     }
 }

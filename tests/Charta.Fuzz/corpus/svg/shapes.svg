@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80" viewBox="0 0 120 80">
+  <rect x="5" y="5" width="50" height="30" rx="4" fill="#336699" stroke="black" stroke-width="2"/>
+  <circle cx="90" cy="25" r="18" fill="rgb(200,40,40)" opacity="0.5"/>
+  <ellipse cx="30" cy="60" rx="20" ry="10" fill="none" stroke="green"/>
+  <line x1="60" y1="60" x2="110" y2="75" stroke="navy"/>
+  <polygon points="70,40 90,40 80,55" fill="orange"/>
+  <text x="10" y="78" font-size="8">AB</text>
+</svg>

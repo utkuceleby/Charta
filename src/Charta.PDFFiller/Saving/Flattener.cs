@@ -390,7 +390,7 @@ internal static partial class Flattener
             CosName name;
             do
             {
-                name = CosName.Get(NamePrefix + (next++).ToString(CultureInfo.InvariantCulture));
+                name = CosName.FromString(NamePrefix + (next++).ToString(CultureInfo.InvariantCulture));
             }
             while (xobjects.ContainsKey(name));
 
@@ -407,7 +407,7 @@ internal static partial class Flattener
                 {
                     do
                     {
-                        known = CosName.Get(NamePrefix + "OC" + (nextGroup++).ToString(CultureInfo.InvariantCulture));
+                        known = CosName.FromString(NamePrefix + "OC" + (nextGroup++).ToString(CultureInfo.InvariantCulture));
                     }
                     while (properties.ContainsKey(known));
 
@@ -572,7 +572,7 @@ internal static partial class Flattener
     {
         if (!token.Contains('#', StringComparison.Ordinal))
         {
-            return CosName.Get(token);
+            return CosName.FromString(token);
         }
 
         var bytes = new List<byte>(token.Length);

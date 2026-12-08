@@ -16,6 +16,13 @@
     <ProjectReference Include="..\..\src\Charta\Charta.csproj" />
     <!-- The form target (FormFuzzTarget) drives the form filler through its public API. -->
     <ProjectReference Include="..\..\src\Charta.PDFFiller\Charta.PDFFiller.csproj" />
+    <!-- The html target renders markup through the HTML add-on. -->
+    <ProjectReference Include="..\..\src\Charta.Html\Charta.Html.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The svg and html targets render text, so they register this font. -->
+    <Compile Include="..\Charta.Smoke\SyntheticFont.cs" Link="SyntheticFont.cs" />
   </ItemGroup>
 
 </Project>

@@ -36,6 +36,35 @@ public class NavigationAndMetadataTests
     }
 
     [Fact]
+    public void NonAsciiLinkTargets_ArePercentEncoded()
+    {
+        var document = Document.Create(doc => doc.Page(page =>
+            page.Content().Hyperlink("https://example.com/ş?q=ü").Text("AB")));
+
+        var text = Generate(document);
+
+        Assert.Contains("(https://example.com/%C5%9F?q=%C3%BC)", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void XmpDropsCharactersXmlCannotHold()
+    {
+        var xmp = Encoding.UTF8.GetString(Charta.Metadata.XmpWriter.Build(
+            new Charta.Metadata.DocumentMetadata { Title = "a\u0001b\uFFFEc\uD800d\te" }));
+
+        Assert.Contains(">abcd\te<", xmp, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void XmpKeepsValidSurrogatePairs()
+    {
+        var xmp = Encoding.UTF8.GetString(Charta.Metadata.XmpWriter.Build(
+            new Charta.Metadata.DocumentMetadata { Title = "a😀b" }));
+
+        Assert.Contains(">a😀b<", xmp, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void SectionLink_EmitsNamedDestination()
     {
         var document = Document.Create(doc => doc.Page(page => page.Content().Column(col =>

@@ -27,7 +27,7 @@ internal static class StructureWriter
             var dict = new CosDictionary
             {
                 [CosNames.Type] = CosName.Get("StructElem"),
-                [CosNames.S] = CosName.Get(element.Type),
+                [CosNames.S] = CosName.FromString(element.Type),
                 [CosNames.P] = element.Parent?.Reference ?? structTreeRootRef,
             };
 

@@ -66,6 +66,9 @@ internal sealed class SfntFont
     /// <summary>True when the font was read from a TrueType collection ('ttcf'): <see cref="RawData"/> is then the whole collection.</summary>
     public bool IsCollectionFace { get; }
 
+    /// <summary>The face index within a collection ('ttcf') this font was parsed with; 0 for a single font.</summary>
+    internal int CollectionIndex { get; }
+
     private SfntFont(
         ReadOnlyMemory<byte> file,
         Dictionary<string, (int, int)> tables,
@@ -85,7 +88,8 @@ internal sealed class SfntFont
         ushort weightClass,
         short capHeight,
         ushort fsType,
-        bool isCollectionFace)
+        bool isCollectionFace,
+        int collectionIndex)
     {
         _file = file;
         _tables = tables;
@@ -106,6 +110,7 @@ internal sealed class SfntFont
         CapHeight = capHeight;
         FsType = fsType;
         IsCollectionFace = isCollectionFace;
+        CollectionIndex = collectionIndex;
     }
 
     public static SfntFont Parse(ReadOnlyMemory<byte> data, int ttcIndex = 0)
@@ -279,7 +284,8 @@ internal sealed class SfntFont
             weightClass,
             capHeight,
             fsType,
-            isCollectionFace);
+            isCollectionFace,
+            isCollectionFace ? ttcIndex : 0);
     }
 
     /// <summary>The original font file bytes (or TTC slice) — needed by shapers that parse independently.</summary>

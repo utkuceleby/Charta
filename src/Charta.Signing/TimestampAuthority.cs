@@ -18,24 +18,50 @@ public static class TimestampAuthorities
 {
     /// <summary>
     /// A timestamp authority reached over HTTP (RFC 3161 §3.4): posts the request as
-    /// <c>application/timestamp-query</c> and expects an <c>application/timestamp-reply</c>.
+    /// <c>application/timestamp-query</c> and expects an <c>application/timestamp-reply</c>. Responses
+    /// larger than 1 MB are rejected. Credentials are only accepted for <c>https</c> URLs. Requests use a
+    /// shared <see cref="HttpClient"/> with its default timeout; use the overload taking an
+    /// <see cref="HttpClient"/> to control the timeout or proxy.
     /// </summary>
+    /// <exception cref="ArgumentException">A username or password is given and <paramref name="url"/> is not <c>https</c>.</exception>
     public static ITimestampAuthority Http(Uri url, string? username = null, string? password = null)
     {
         ArgumentNullException.ThrowIfNull(url);
-        return new HttpTimestampAuthority(url, username, password);
+        return new HttpTimestampAuthority(url, username, password, HttpTimestampAuthority.SharedClient);
+    }
+
+    /// <summary>
+    /// Like <see cref="Http(Uri, string?, string?)"/>, but sends requests through <paramref name="httpClient"/>,
+    /// so the caller controls the timeout, proxy and handler. The client is not disposed.
+    /// </summary>
+    /// <exception cref="ArgumentException">A username or password is given and <paramref name="url"/> is not <c>https</c>.</exception>
+    public static ITimestampAuthority Http(Uri url, string? username, string? password, HttpClient httpClient)
+    {
+        ArgumentNullException.ThrowIfNull(url);
+        ArgumentNullException.ThrowIfNull(httpClient);
+        return new HttpTimestampAuthority(url, username, password, httpClient);
     }
 }
 
 internal sealed class HttpTimestampAuthority : ITimestampAuthority
 {
-    private static readonly HttpClient Client = new();
+    internal const int MaxResponseBytes = 1024 * 1024;
+
+    internal static readonly HttpClient SharedClient = new();
+
+    private readonly HttpClient _client;
     private readonly Uri _url;
     private readonly string? _username;
     private readonly string? _password;
 
-    public HttpTimestampAuthority(Uri url, string? username, string? password)
+    public HttpTimestampAuthority(Uri url, string? username, string? password, HttpClient client)
     {
+        if ((username is not null || password is not null) && (!url.IsAbsoluteUri || url.Scheme != Uri.UriSchemeHttps))
+        {
+            throw new ArgumentException("Credentials can only be sent to an https timestamp URL.", nameof(url));
+        }
+
+        _client = client;
         _url = url;
         _username = username;
         _password = password;
@@ -54,11 +80,30 @@ internal sealed class HttpTimestampAuthority : ITimestampAuthority
             message.Headers.Authorization = new AuthenticationHeaderValue("Basic", token);
         }
 
-        using var response = Client.Send(message);
+        using var response = _client.Send(message, HttpCompletionOption.ResponseHeadersRead);
         response.EnsureSuccessStatusCode();
+        if (response.Content.Headers.ContentLength > MaxResponseBytes)
+        {
+            throw TooLarge();
+        }
+
         using var stream = response.Content.ReadAsStream();
         using var buffer = new MemoryStream();
-        stream.CopyTo(buffer);
+        var chunk = new byte[16 * 1024];
+        int read;
+        while ((read = stream.Read(chunk, 0, chunk.Length)) > 0)
+        {
+            if (buffer.Length + read > MaxResponseBytes)
+            {
+                throw TooLarge();
+            }
+
+            buffer.Write(chunk, 0, read);
+        }
+
         return buffer.ToArray();
     }
+
+    private static HttpRequestException TooLarge()
+        => new($"The timestamp response exceeds {MaxResponseBytes} bytes.");
 }

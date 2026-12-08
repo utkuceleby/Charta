@@ -16,4 +16,21 @@
     <InternalsVisibleTo Include="Charta.Fuzz" />
   </ItemGroup>
 
+  <!-- The SDK's own ILCompiler is used once it bundles 10.0.14 or later. PublishAotUsingRuntimePack is needed
+       because an explicit ILCompiler reference otherwise fails publish with the PrivateSdkAssemblies error;
+       the runtime pack stays at the SDK's version. -->
+  <PropertyGroup>
+    <PatchedILCompilerVersion>10.0.14</PatchedILCompilerVersion>
+    <OverrideILCompiler Condition="$([MSBuild]::VersionLessThan('$(BundledNETCoreAppPackageVersion)', '$(PatchedILCompilerVersion)'))">true</OverrideILCompiler>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(OverrideILCompiler)' == 'true'">
+    <PublishAotUsingRuntimePack>true</PublishAotUsingRuntimePack>
+    <SuppressGenerateILCompilerExplicitPackageReferenceWarning>true</SuppressGenerateILCompilerExplicitPackageReferenceWarning>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(OverrideILCompiler)' == 'true'">
+    <PackageReference Include="Microsoft.DotNet.ILCompiler" Version="$(PatchedILCompilerVersion)" />
+  </ItemGroup>
+
 </Project>

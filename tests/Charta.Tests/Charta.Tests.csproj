@@ -18,8 +18,10 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- The single exercise sequence of the pdf fuzz target; no SharpFuzz dependency inside it. -->
+    <!-- The single exercise sequence of the pdf, svg and gpos fuzz targets; no SharpFuzz dependency inside them. -->
     <Compile Include="..\Charta.Fuzz\PdfFuzzTarget.cs" Link="Reading\PdfFuzzTarget.cs" />
+    <Compile Include="..\Charta.Fuzz\SvgFuzzTarget.cs" Link="Reading\SvgFuzzTarget.cs" />
+    <Compile Include="..\Charta.Fuzz\GposFuzzTarget.cs" Link="Reading\GposFuzzTarget.cs" />
   </ItemGroup>
 
   <ItemGroup>
@@ -27,6 +29,8 @@
     <None Include="Data\**" CopyToOutputDirectory="PreserveNewest" />
     <None Include="PublicApi\*.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\Charta.Fuzz\corpus\pdf\*" Link="FuzzCorpus\pdf\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\Charta.Fuzz\corpus\svg\*" Link="FuzzCorpus\svg\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\Charta.Fuzz\corpus\gpos\*" Link="FuzzCorpus\gpos\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

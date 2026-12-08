@@ -38,11 +38,31 @@ internal sealed class DecodedPng
 /// <summary>Managed PNG decoder (no native codecs): all five filter predictors, color types 0/2/3/4/6.</summary>
 internal static class PngDecoder
 {
+    /// <summary>The largest image accepted, in pixels.</summary>
+    internal const long MaxPixels = 50_000_000L;
+
+    /// <summary>The largest inflated scanline data accepted, in bytes (filter bytes included).</summary>
+    internal const long MaxInflatedBytes = 268_435_456L;
+
+    /// <summary>Deflate cannot expand data by more than about 1032:1, which bounds the output of a given IDAT.</summary>
+    private const long MaxDeflateRatio = 1032;
+
     private static ReadOnlySpan<byte> Signature => [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
 
     public static DecodedPng Decode(ReadOnlyMemory<byte> data)
     {
-        var span = data.Span;
+        try
+        {
+            return DecodeCore(data.Span);
+        }
+        catch (Exception e) when (e is ArgumentException or IndexOutOfRangeException or OverflowException or InvalidOperationException)
+        {
+            throw new ImageFormatException("The PNG data is malformed.", e);
+        }
+    }
+
+    private static DecodedPng DecodeCore(ReadOnlySpan<byte> span)
+    {
         if (span.Length < 8 || !span[..8].SequenceEqual(Signature))
         {
             throw new ImageFormatException("Not a PNG file (bad signature).");
@@ -95,7 +115,7 @@ internal static class PngDecoder
                     throw new ImageFormatException("Interlaced (Adam7) PNGs are not supported yet.");
                 }
 
-                if (width <= 0 || height <= 0 || (long)width * height > 268_435_456)
+                if (width <= 0 || height <= 0 || (long)width * height > MaxPixels)
                 {
                     throw new ImageFormatException($"Unreasonable PNG dimensions {width}x{height}.");
                 }
@@ -157,16 +177,25 @@ internal static class PngDecoder
         }
 
         var bitsPerPixel = bitDepth * channels;
-        var rowBytes = (width * bitsPerPixel + 7) / 8;
-        var raw = Inflate(idat, height * (rowBytes + 1L));
-        Unfilter(raw, rowBytes, height, Math.Max(1, bitsPerPixel / 8));
-
-        // Strip the per-row filter bytes into a contiguous sample buffer.
-        if ((long)rowBytes * height > int.MaxValue)
+        var longRowBytes = ((long)width * bitsPerPixel + 7) / 8;
+        var expected = height * (longRowBytes + 1);
+        if (expected > MaxInflatedBytes)
         {
             throw new ImageFormatException("PNG pixel data is too large.");
         }
 
+        // Too little compressed data for the declared size: fail before allocating the output buffer.
+        if (expected > MaxDeflateRatio * idat.Length)
+        {
+            throw new ImageFormatException("PNG pixel data ended prematurely.");
+        }
+
+        // Every size below is now bounded by MaxInflatedBytes, so int arithmetic cannot overflow.
+        var rowBytes = (int)longRowBytes;
+        var raw = Inflate(idat, expected);
+        Unfilter(raw, rowBytes, height, Math.Max(1, bitsPerPixel / 8));
+
+        // Strip the per-row filter bytes into a contiguous sample buffer.
         var samples = new byte[rowBytes * height];
         for (var y = 0; y < height; y++)
         {
@@ -209,7 +238,7 @@ internal static class PngDecoder
 
     private static byte[] Inflate(MemoryStream idat, long expectedLength)
     {
-        if (expectedLength is <= 0 or > 1_073_741_824)
+        if (expectedLength is <= 0 or > MaxInflatedBytes)
         {
             throw new ImageFormatException("PNG pixel data size is out of range.");
         }

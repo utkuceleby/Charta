@@ -3,32 +3,39 @@ using Charta.Fuzz;
 using Charta.Imaging;
 using SharpFuzz;
 
-// Coverage-guided fuzz harness for Charta's binary parsers, driven by libfuzzer-dotnet + SharpFuzz.
-// FUZZ_TARGET (sfnt|png|jpeg|pdf|form) selects the parser (form: the PDFFiller open, fill and save sequence); seed corpora live under corpus/ in the repository.
+// Coverage-guided fuzz harness for Charta's parsers, driven by libfuzzer-dotnet + SharpFuzz.
+// FUZZ_TARGET (sfnt|png|jpeg|pdf|form|svg|html|gpos) selects the target (form: the PDFFiller open, fill and save sequence; svg and html: render into a document; gpos: the GPOS pair kerning); seed corpora live under corpus/ in the repository.
+// With file arguments the selected target runs once per file and the process exits, without libFuzzer.
 //
 // The contract each parser must uphold on any input: throw its own format exception or succeed —
 // never any other exception, and never hang or run out of memory (libFuzzer's rss/time limits catch
 // those). Only the expected format exception is swallowed; anything else escapes and is a finding.
 
 var target = Environment.GetEnvironmentVariable("FUZZ_TARGET") ?? "sfnt";
-switch (target)
+Action<ReadOnlyMemory<byte>> run = target switch
 {
-    case "png":
-        Fuzzer.LibFuzzer.Run(data => FuzzPng(data.ToArray()));
-        break;
-    case "jpeg":
-        Fuzzer.LibFuzzer.Run(data => FuzzJpeg(data.ToArray()));
-        break;
-    case "pdf":
-        Fuzzer.LibFuzzer.Run(data => FuzzPdf(data.ToArray()));
-        break;
-    case "form":
-        Fuzzer.LibFuzzer.Run(data => FormFuzzTarget.Run(data.ToArray()));
-        break;
-    default:
-        Fuzzer.LibFuzzer.Run(data => FuzzSfnt(data.ToArray()));
-        break;
+    "png" => FuzzPng,
+    "jpeg" => FuzzJpeg,
+    "pdf" => FuzzPdf,
+    "form" => FormFuzzTarget.Run,
+    "svg" => SvgFuzzTarget.Run,
+    "html" => HtmlFuzzTarget.Run,
+    "gpos" => GposFuzzTarget.Run,
+    _ => FuzzSfnt,
+};
+
+if (args.Length > 0)
+{
+    foreach (var path in args)
+    {
+        run(File.ReadAllBytes(path));
+    }
+
+    return 0;
 }
+
+Fuzzer.LibFuzzer.Run(data => run(data.ToArray()));
+return 0;
 
 static void FuzzSfnt(ReadOnlyMemory<byte> data)
 {

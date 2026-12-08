@@ -1,5 +1,6 @@
 using System.Text;
 using Charta.Cos;
+using Charta.Fluent;
 using Charta.Smoke;
 using Xunit;
 
@@ -230,6 +231,192 @@ public class TableTests
             Assert.True(result.PageCount >= 1);
             Assert.Equal(cellCount, CountOccurrences(pdf, "<00030001>")); // every "CA" cell rendered once
         }
+    }
+
+    [Fact]
+    public void HugeRowSpan_IsClampedInPlacement()
+    {
+        var huge = new TableCellDescriptor();
+        huge.RowSpan(int.MaxValue);
+
+        var placed = TableDescriptor.PlaceCells([huge, new TableCellDescriptor()], 2, out var rowCount);
+
+        Assert.Equal(65534, placed[0].RowSpan);
+        Assert.Equal((0, 1), (placed[1].Row, placed[1].Column));
+        Assert.Equal(65534, rowCount);
+    }
+
+    [Fact]
+    public void Placement_MatchesAScanFromTheFirstRow()
+    {
+        for (var seed = 0; seed < 200; seed++)
+        {
+            var random = new Random(seed);
+            var columnCount = random.Next(1, 6);
+            var cells = new List<TableCellDescriptor>();
+            for (var i = random.Next(1, 80); i > 0; i--)
+            {
+                var cell = new TableCellDescriptor();
+                if (random.Next(3) == 0)
+                {
+                    cell.RowSpan(random.Next(2, 5));
+                }
+
+                if (random.Next(3) == 0)
+                {
+                    cell.ColumnSpan(random.Next(2, columnCount + 2));
+                }
+
+                cells.Add(cell);
+            }
+
+            var placed = TableDescriptor.PlaceCells(cells, columnCount, out var rowCount);
+            var expected = ReferencePlacement(cells, columnCount, out var expectedRowCount);
+
+            Assert.Equal(expectedRowCount, rowCount);
+            Assert.Equal(expected, placed.Select(p => (p.Row, p.Column, p.RowSpan, p.ColumnSpan)).ToList());
+        }
+    }
+
+    /// <summary>Straightforward placement: every cell searches from the first row.</summary>
+    private static List<(int Row, int Column, int RowSpan, int ColumnSpan)> ReferencePlacement(
+        List<TableCellDescriptor> cells,
+        int columnCount,
+        out int rowCount)
+    {
+        var occupied = new List<bool[]>();
+        var placed = new List<(int, int, int, int)>();
+        foreach (var cell in cells)
+        {
+            var columnSpan = Math.Min(cell.Columns, columnCount);
+            var (row, column) = (-1, -1);
+            for (var r = 0; row < 0; r++)
+            {
+                while (occupied.Count <= r)
+                {
+                    occupied.Add(new bool[columnCount]);
+                }
+
+                for (var c = 0; c + columnSpan <= columnCount && row < 0; c++)
+                {
+                    if (Enumerable.Range(c, columnSpan).All(x => !occupied[r][x]))
+                    {
+                        (row, column) = (r, c);
+                    }
+                }
+            }
+
+            for (var r = row; r < row + cell.Rows; r++)
+            {
+                while (occupied.Count <= r)
+                {
+                    occupied.Add(new bool[columnCount]);
+                }
+
+                for (var c = column; c < column + columnSpan; c++)
+                {
+                    occupied[r][c] = true;
+                }
+            }
+
+            placed.Add((row, column, cell.Rows, columnSpan));
+        }
+
+        rowCount = occupied.Count;
+        return placed;
+    }
+
+    [Fact]
+    public void TallHeader_IsNotRepeatedOnEveryPage()
+    {
+        // 40 header rows of 12pt (480pt) are more than half of the A4 content height (757pt).
+        var document = Document.Create(doc => doc.Page(page => page.Content().Table(table =>
+        {
+            table.ColumnsDefinition(cols => cols.RelativeColumn());
+            table.Header(header =>
+            {
+                for (var i = 0; i < 40; i++)
+                {
+                    header.Cell().Text("H");
+                }
+            });
+            for (var i = 0; i < 200; i++)
+            {
+                table.Cell().Text("b");
+            }
+        })));
+
+        var (result, pdf) = Generate(document);
+
+        Assert.True(result.PageCount >= 2);
+        Assert.Equal(240, CountOccurrences(pdf, "BT\n"));
+    }
+
+    [Fact]
+    public void ShortHeader_StillRepeatsOnEveryPage()
+    {
+        var document = Document.Create(doc => doc.Page(page => page.Content().Table(table =>
+        {
+            table.ColumnsDefinition(cols => cols.RelativeColumn());
+            table.Header(header => header.Cell().Text("H"));
+            for (var i = 0; i < 200; i++)
+            {
+                table.Cell().Text("b");
+            }
+        })));
+
+        var (result, pdf) = Generate(document);
+
+        Assert.True(result.PageCount >= 2);
+        Assert.Equal(200 + result.PageCount, CountOccurrences(pdf, "BT\n"));
+    }
+
+    [Fact]
+    public void HeaderOfExactlyHalfThePage_StillRepeatsOnEveryPage()
+    {
+        var document = Document.Create(doc => doc.Page(page =>
+        {
+            page.Size(new PageSize(300, 400));
+            page.Margin(0);
+            page.Content().Table(table =>
+            {
+                table.ColumnsDefinition(cols => cols.RelativeColumn());
+                table.Header(header => header.Cell().Height(200).Text("H"));
+                for (var i = 0; i < 40; i++)
+                {
+                    table.Cell().Text("b");
+                }
+            });
+        }));
+
+        var (result, pdf) = Generate(document);
+
+        Assert.True(result.PageCount >= 2);
+        Assert.Equal(40 + result.PageCount, CountOccurrences(pdf, "BT\n"));
+    }
+
+    [Fact]
+    public void LargeTable_PlacesCellsInLinearTime()
+    {
+        var table = new TableDescriptor();
+        table.ColumnsDefinition(cols =>
+        {
+            cols.RelativeColumn();
+            cols.RelativeColumn();
+        });
+        for (var i = 0; i < 100_000; i++)
+        {
+            table.Cell();
+        }
+
+        table.Build(new BuildContext()); // warm-up
+
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        var element = table.Build(new BuildContext());
+        stopwatch.Stop();
+
+        Assert.IsType<Charta.Layout.Elements.TableElement>(element);
+        Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(2), $"Building 50,000 rows took {stopwatch.Elapsed}.");
     }
 
     private static int CountOccurrences(string haystack, string needle)

@@ -16,4 +16,10 @@
     <ProjectReference Include="..\Charta.Smoke\Charta.Smoke.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The single exercise sequence of the html fuzz target and its seed corpus, replayed without libFuzzer. -->
+    <Compile Include="..\Charta.Fuzz\HtmlFuzzTarget.cs" Link="Fuzz\HtmlFuzzTarget.cs" />
+    <None Include="..\Charta.Fuzz\corpus\html\*" Link="FuzzCorpus\html\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

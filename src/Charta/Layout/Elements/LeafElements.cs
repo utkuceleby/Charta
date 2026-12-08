@@ -148,3 +148,24 @@ internal sealed class EmptyElement : Element
     {
     }
 }
+
+/// <summary>
+/// Stands in for content nested too deeply to lay out safely: zero-size, reported once when drawn.
+/// </summary>
+internal sealed class DepthLimitElement : Element
+{
+    public const string Message = "Content nested too deeply to lay out was clipped.";
+
+    private bool _reported;
+
+    public override MeasureResult Measure(in LayoutConstraints constraints) => MeasureResult.Complete(0, 0);
+
+    public override void Draw(DrawingContext context, in LayoutRect bounds)
+    {
+        if (!_reported)
+        {
+            _reported = true;
+            context.AddDiagnostic("Layout", Message);
+        }
+    }
+}

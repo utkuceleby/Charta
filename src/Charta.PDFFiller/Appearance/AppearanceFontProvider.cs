@@ -578,7 +578,7 @@ internal sealed class AppearanceFontProvider
         var existing = _dr.Fonts;
         for (var n = 1; ; n++)
         {
-            var name = CosName.Get(FreshNamePrefix + n.ToString(CultureInfo.InvariantCulture));
+            var name = CosName.FromString(FreshNamePrefix + n.ToString(CultureInfo.InvariantCulture));
             if (existing?.ContainsKey(name) != true && !_cache.FallbackNames.ContainsValue(name))
             {
                 return name;

@@ -159,4 +159,21 @@ public class SfntFontTests
             }
         }
     }
+
+    [Fact]
+    public void Reader_RejectsANegativePosition()
+    {
+        var reader = new SfntReader(new byte[8]) { Position = -4 };
+        var rejected = false;
+        try
+        {
+            reader.ReadUInt16();
+        }
+        catch (FontFormatException)
+        {
+            rejected = true;
+        }
+
+        Assert.True(rejected);
+    }
 }

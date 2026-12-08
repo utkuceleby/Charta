@@ -123,6 +123,19 @@ public class PdfWriterTests
         Assert.NotEqual(uncompressed, compressed);
     }
 
+    [Fact]
+    public void NameWithNul_IsRejected() =>
+        Assert.Throws<ArgumentException>(() => CosName.Get("a\0b"));
+
+    [Fact]
+    public void NameFromStringWithNul_IsWrittenEscaped()
+    {
+        using var buffer = new MemoryStream();
+        CosName.FromString("a\0b").Write(new PdfWriter(buffer, new PdfWriterOptions()));
+
+        Assert.Equal("/a#00b", Encoding.ASCII.GetString(buffer.ToArray()));
+    }
+
     private static long ReadStartxref(byte[] bytes)
     {
         var text = Encoding.ASCII.GetString(bytes);

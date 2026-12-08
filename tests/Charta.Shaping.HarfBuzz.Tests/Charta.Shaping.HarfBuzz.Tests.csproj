@@ -12,6 +12,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\Charta.Smoke\SyntheticFont.cs" Link="Fonts\SyntheticFont.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\Charta.Shaping.HarfBuzz\Charta.Shaping.HarfBuzz.csproj" />
   </ItemGroup>
 

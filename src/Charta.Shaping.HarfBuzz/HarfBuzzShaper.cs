@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using Charta.Fonts;
 using HarfBuzzSharp;
 
@@ -8,11 +8,12 @@ namespace Charta.Shaping.HarfBuzz;
 /// Full OpenType shaping via HarfBuzz: cursive joining and contextual forms (Arabic, Syriac),
 /// reordering (Indic), ligatures, and mark positioning. Fonts are set to their em scale so advances
 /// and offsets come back in font units, matching Charta's glyph model. HarfBuzz objects are cached
-/// per font since parsing and face creation are the expensive parts.
+/// per font since parsing and face creation are the expensive parts; the cache does not keep a font
+/// alive, and the native handles are released once the font is collected.
 /// </summary>
 internal sealed class HarfBuzzShaper : ITextShaper
 {
-    private readonly ConcurrentDictionary<SfntFont, HarfBuzzFont> _fonts = new();
+    private readonly ConditionalWeakTable<SfntFont, HarfBuzzFont> _fonts = new();
 
     public bool SupportsComplexScript => true;
 
@@ -23,7 +24,7 @@ internal sealed class HarfBuzzShaper : ITextShaper
             return [];
         }
 
-        var hb = _fonts.GetOrAdd(font, static f => new HarfBuzzFont(f));
+        var hb = _fonts.GetValue(font, static f => new HarfBuzzFont(f));
 
         using var buffer = new global::HarfBuzzSharp.Buffer();
         buffer.AddUtf16(text);
@@ -36,12 +37,13 @@ internal sealed class HarfBuzzShaper : ITextShaper
         var positions = buffer.GlyphPositions;
         var count = infos.Length;
         var glyphs = new ShaperGlyph[count];
+        var clusterEnds = ClusterEnds(infos, direction, text.Length);
 
         for (var i = 0; i < count; i++)
         {
             var gid = (ushort)infos[i].Codepoint; // after shaping, Codepoint is the glyph id
             var clusterStart = (int)infos[i].Cluster;
-            var clusterLength = ClusterLength(infos, i, direction, text.Length, clusterStart);
+            var clusterLength = clusterEnds[i] - clusterStart;
 
             var advance = positions[i].XAdvance;
             var natural = font.AdvanceWidth(gid);
@@ -54,55 +56,71 @@ internal sealed class HarfBuzzShaper : ITextShaper
                 clusterLength);
         }
 
+        GC.KeepAlive(hb);
         return glyphs;
     }
 
-    /// <summary>Source-text length of a glyph's cluster, derived from neighboring cluster values.</summary>
-    private static int ClusterLength(GlyphInfo[] infos, int index, ShaperDirection direction, int textLength, int clusterStart)
+    /// <summary>
+    /// Source-text offset where each glyph's cluster ends: the nearest different cluster value in the
+    /// reading direction, or the text length. Output is visual order: for RTL, cluster values decrease
+    /// as the index increases. Each glyph reuses its neighbor's answer, so this is one linear pass.
+    /// </summary>
+    internal static int[] ClusterEnds(GlyphInfo[] infos, ShaperDirection direction, int textLength)
     {
-        var cluster = infos[index].Cluster;
-
-        // Find the nearest different cluster value in the reading direction to bound this cluster.
-        // Output is visual order: for RTL, cluster values decrease as the index increases.
+        var ends = new int[infos.Length];
         if (direction == ShaperDirection.RightToLeft)
         {
-            for (var j = index - 1; j >= 0; j--)
+            for (var i = 0; i < infos.Length; i++)
             {
-                if (infos[j].Cluster != cluster)
-                {
-                    return (int)infos[j].Cluster - clusterStart;
-                }
+                ends[i] = i == 0 ? textLength
+                    : infos[i - 1].Cluster != infos[i].Cluster ? (int)infos[i - 1].Cluster
+                    : ends[i - 1];
             }
         }
         else
         {
-            for (var j = index + 1; j < infos.Length; j++)
+            for (var i = infos.Length - 1; i >= 0; i--)
             {
-                if (infos[j].Cluster != cluster)
-                {
-                    return (int)infos[j].Cluster - clusterStart;
-                }
+                ends[i] = i == infos.Length - 1 ? textLength
+                    : infos[i + 1].Cluster != infos[i].Cluster ? (int)infos[i + 1].Cluster
+                    : ends[i + 1];
             }
         }
 
-        return textLength - clusterStart;
+        return ends;
     }
 
     /// <summary>
-    /// A parsed HarfBuzz font scaled to font units. Cached for the (process-long) lifetime of its
-    /// SfntFont; the native handles are disposed only when the cache entry is evicted or the process
-    /// ends, which is why the cache is keyed by the already-shared SfntFont instance.
+    /// A parsed HarfBuzz font scaled to font units. Cached for the lifetime of its SfntFont; the native
+    /// handles are released when the SfntFont (and with it this entry) is collected.
     /// </summary>
-    private sealed class HarfBuzzFont : IDisposable
+    internal sealed class HarfBuzzFont : IDisposable
     {
-        private readonly byte[] _data; // pinned for the blob's lifetime so HarfBuzz's pointer stays valid
-        private readonly System.Runtime.InteropServices.GCHandle _handle;
-        private readonly Blob _blob;
-        private readonly Face _face;
+        private byte[] _data = []; // pinned for the blob's lifetime so HarfBuzz's pointer stays valid
+        private System.Runtime.InteropServices.GCHandle _handle;
+        private Blob? _blob;
+        private Face? _face;
+        private global::HarfBuzzSharp.Font? _font;
 
-        public global::HarfBuzzSharp.Font Font { get; }
+        public global::HarfBuzzSharp.Font Font => _font!;
 
-        public HarfBuzzFont(SfntFont font)
+        /// <param name="font">The font to wrap.</param>
+        /// <param name="afterFace">Runs once the face exists, before the font is created; lets tests exercise a failing construction.</param>
+        internal HarfBuzzFont(SfntFont font, Action? afterFace = null)
+        {
+            try
+            {
+                Create(font, afterFace);
+            }
+            catch
+            {
+                // The finalizer still runs for a half-built object; release what exists now.
+                Release();
+                throw;
+            }
+        }
+
+        private void Create(SfntFont font, Action? afterFace)
         {
             // Retain and pin the font bytes: HarfBuzz keeps a pointer into this memory, so it must
             // not move or be collected. A dangling pointer here is a native crash (seen only under
@@ -110,18 +128,30 @@ internal sealed class HarfBuzzShaper : ITextShaper
             _data = font.RawData.ToArray();
             _handle = System.Runtime.InteropServices.GCHandle.Alloc(_data, System.Runtime.InteropServices.GCHandleType.Pinned);
             _blob = new Blob(_handle.AddrOfPinnedObject(), _data.Length, MemoryMode.ReadOnly);
-            _face = new Face(_blob, 0);
+            _face = new Face(_blob, (uint)font.CollectionIndex);
             _face.UnitsPerEm = font.UnitsPerEm;
-            Font = new global::HarfBuzzSharp.Font(_face);
-            Font.SetScale(font.UnitsPerEm, font.UnitsPerEm); // advances/offsets in font units
-            Font.SetFunctionsOpenType();
+            afterFace?.Invoke();
+            _font = new global::HarfBuzzSharp.Font(_face);
+            _font.SetScale(font.UnitsPerEm, font.UnitsPerEm); // advances/offsets in font units
+            _font.SetFunctionsOpenType();
         }
+
+        ~HarfBuzzFont() => Release();
 
         public void Dispose()
         {
-            Font.Dispose();
-            _face.Dispose();
-            _blob.Dispose();
+            Release();
+            GC.SuppressFinalize(this);
+        }
+
+        private void Release()
+        {
+            _font?.Dispose();
+            _face?.Dispose();
+            _blob?.Dispose();
+            _font = null;
+            _face = null;
+            _blob = null;
             if (_handle.IsAllocated)
             {
                 _handle.Free();

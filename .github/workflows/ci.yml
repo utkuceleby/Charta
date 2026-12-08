@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 env:
   CI: true
 
@@ -17,8 +20,10 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           dotnet-version: 10.0.x
       - name: Install Linux font packages (font-discovery tests)
@@ -26,7 +31,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y fontconfig fonts-dejavu-core
       # The Charta.PDFFiller tests cross-check their output with pypdf and render it with pdfium; they skip when
       # these are missing, so installing the exact versions is what makes them run here.
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.12'
       - name: Install Python test dependencies
@@ -39,7 +44,9 @@ jobs:
   zero-dependency-gate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Assert core package has no dependencies
         run: |
           if grep -q '<PackageReference' src/Charta/Charta.csproj; then
@@ -50,8 +57,10 @@ jobs:
   qpdf-check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           dotnet-version: 10.0.x
       - name: Install qpdf
@@ -68,20 +77,22 @@ jobs:
   pdfa-check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           dotnet-version: 10.0.x
       - name: Generate documents (incl. PDF/A sample)
         run: dotnet run --project tests/Charta.Smoke -c Release -- out
       - name: Validate PDF/A-2b with veraPDF
         run: |
-          docker run --rm -v "$PWD/out:/pdf:ro" verapdf/cli:latest --flavour 2b /pdf/pdfa-sample.pdf > verapdf-a.xml || true
+          docker run --rm -v "$PWD/out:/pdf:ro" verapdf/cli:v1.30.4@sha256:33c75662a7e35b4984b1debb67b6be92aaa7831137d3b78f555f67662f8e2733 --flavour 2b /pdf/pdfa-sample.pdf > verapdf-a.xml || true
           cat verapdf-a.xml
           grep -q 'isCompliant="true"' verapdf-a.xml || { echo "::error::PDF/A-2b validation failed"; exit 1; }
       - name: Validate PDF/UA-1 with veraPDF
         run: |
-          docker run --rm -v "$PWD/out:/pdf:ro" verapdf/cli:latest --flavour ua1 /pdf/ua-sample.pdf > verapdf-ua.xml || true
+          docker run --rm -v "$PWD/out:/pdf:ro" verapdf/cli:v1.30.4@sha256:33c75662a7e35b4984b1debb67b6be92aaa7831137d3b78f555f67662f8e2733 --flavour ua1 /pdf/ua-sample.pdf > verapdf-ua.xml || true
           cat verapdf-ua.xml
           grep -q 'isCompliant="true"' verapdf-ua.xml || { echo "::error::PDF/UA-1 validation failed"; exit 1; }
 
@@ -96,8 +107,10 @@ jobs:
             rid: win-x64
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           dotnet-version: 10.0.x
       - name: JIT run

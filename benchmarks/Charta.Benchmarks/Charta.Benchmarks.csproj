@@ -12,6 +12,8 @@
     <PackageReference Include="BenchmarkDotNet" Version="0.14.0" />
     <PackageReference Include="PDFsharp-MigraDoc" Version="6.2.4" />
     <PackageReference Include="QuestPDF" Version="2026.7.0" />
+    <!-- Raises the Pkcs version PDFsharp pulls in transitively to a patched one. -->
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="8.0.2" />
   </ItemGroup>
 
   <ItemGroup>

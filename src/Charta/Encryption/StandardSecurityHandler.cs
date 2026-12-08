@@ -26,7 +26,7 @@ internal sealed class StandardSecurityHandler : IStreamEncryptor
     public StandardSecurityHandler(string userPassword, string? ownerPassword, PdfPermissions permissions)
     {
         var user = PasswordBytes(userPassword);
-        var owner = PasswordBytes(ownerPassword ?? userPassword);
+        var owner = PasswordBytes(ownerPassword ?? Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
 
         // Bits 1–2 must be 0, bits 7–8 and 13–32 must be 1; the granted permission bits are OR-ed in.
         _p = unchecked((int)0xFFFFF0C0) | (int)permissions;
@@ -184,7 +184,7 @@ internal sealed class StandardSecurityHandler : IStreamEncryptor
         return result;
     }
 
-    // ISO 32000-2: the password is the UTF-8 encoding (SASLprep'd), truncated to 127 bytes.
+    // The password is its UTF-8 encoding, truncated to 127 bytes (no SASLprep normalisation is applied here).
     private static byte[] PasswordBytes(string password)
     {
         var bytes = Encoding.UTF8.GetBytes(password);

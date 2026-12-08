@@ -29,6 +29,21 @@ public class EncryptionTests
     }
 
     [Fact]
+    public void WithoutOwnerPassword_UserPasswordDoesNotGrantOwner()
+    {
+        var document = Document.Create(doc => doc.Page(page => page.Content().Text("CAB")));
+        using var buffer = new MemoryStream();
+        document.Generate(buffer, ClassicUncompressed, OverflowBehavior.Clip,
+            encryption: new PdfEncryption { UserPassword = string.Empty, Permissions = PdfPermissions.None });
+        buffer.Position = 0;
+
+        using var reader = Charta.Reading.PdfDocumentReader.Open(buffer, string.Empty);
+
+        var security = Assert.IsType<Charta.Encryption.StandardDecryptor>(reader.Security);
+        Assert.False(security.IsOwner);
+    }
+
+    [Fact]
     public void WritesAes256StandardSecurityHandler()
     {
         var pdf = GenerateEncrypted(new PdfEncryption { UserPassword = "pw" });

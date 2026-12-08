@@ -142,6 +142,94 @@ public class PngDecoderTests
 
         Assert.Throws<ImageFormatException>(() => PngDecoder.Decode(data));
     }
+
+    [Fact]
+    public void Decode_WidthThatOverflowsRowBytes_ThrowsImageFormatExceptionCheaply()
+    {
+        var png = PngFixtures.BuildRaw(134_217_728, 1, 8, colorType: 6, Zlib(new byte[2]));
+
+        var allocated = Allocated(() => Assert.Throws<ImageFormatException>(() => PngDecoder.Decode(png)));
+
+        Assert.True(allocated < 16 * 1024 * 1024, $"Allocated {allocated} bytes.");
+    }
+
+    [Fact]
+    public void Decode_RowBytesPastIntRange_IsRejectedBeforeInflating()
+    {
+        // 40,000,000 x 1 RGBA16 stays under the pixel budget, but width * bits per pixel exceeds int.
+        var png = PngFixtures.BuildRaw(40_000_000, 1, 16, colorType: 6, Zlib(new byte[2]));
+
+        var allocated = Allocated(() => Assert.Throws<ImageFormatException>(() => PngDecoder.Decode(png)));
+
+        Assert.True(allocated < 16 * 1024 * 1024, $"Allocated {allocated} bytes.");
+    }
+
+    [Fact]
+    public void Decode_MoreThan50Megapixels_IsRejectedBeforeInflating()
+    {
+        var png = PngFixtures.BuildRaw(10_000, 5_001, 8, colorType: 0, Zlib(new byte[2]));
+
+        var allocated = Allocated(() => Assert.Throws<ImageFormatException>(() => PngDecoder.Decode(png)));
+
+        Assert.True(allocated < 16 * 1024 * 1024, $"Allocated {allocated} bytes.");
+    }
+
+    [Fact]
+    public void Decode_InflatedDataOver256MB_IsRejectedBeforeInflating()
+    {
+        // 49 megapixels of 16-bit RGBA is about 392 MB of raw scanlines.
+        var png = PngFixtures.BuildRaw(7_000, 7_000, 16, colorType: 6, Zlib(new byte[2]));
+
+        var allocated = Allocated(() => Assert.Throws<ImageFormatException>(() => PngDecoder.Decode(png)));
+
+        Assert.True(allocated < 16 * 1024 * 1024, $"Allocated {allocated} bytes.");
+    }
+
+    [Fact]
+    public void Decode_HeaderWithTooLittleImageData_IsRejectedBeforeInflating()
+    {
+        // 11,000 x 4,500 RGBA8 is within both budgets (about 198 MB of scanlines), but a few bytes of
+        // compressed data can never inflate to that size.
+        var png = PngFixtures.BuildRaw(11_000, 4_500, 8, colorType: 6, Zlib(new byte[2]));
+
+        var allocated = Allocated(() => Assert.Throws<ImageFormatException>(() => PngDecoder.Decode(png)));
+
+        Assert.True(allocated < 16 * 1024 * 1024, $"Allocated {allocated} bytes.");
+    }
+
+    [Fact]
+    public void Decode_AtThePixelBudget_StillDecodes()
+    {
+        // 10,000 x 5,000 is exactly 50 megapixels; 1-bit gray keeps the buffers small.
+        const int width = 10_000, height = 5_000;
+        var rowBytes = (width + 7) / 8;
+        var rows = new byte[height * (rowBytes + 1)];
+        var png = PngFixtures.BuildRaw(width, height, 1, colorType: 0, Zlib(rows));
+
+        var decoded = PngDecoder.Decode(png);
+
+        Assert.Equal(width, decoded.Width);
+        Assert.Equal(height, decoded.Height);
+        Assert.Equal(rowBytes * height, decoded.PixelData.Length);
+    }
+
+    private static byte[] Zlib(byte[] data)
+    {
+        using var output = new MemoryStream();
+        using (var zlib = new System.IO.Compression.ZLibStream(output, System.IO.Compression.CompressionLevel.Fastest, leaveOpen: true))
+        {
+            zlib.Write(data);
+        }
+
+        return output.ToArray();
+    }
+
+    private static long Allocated(Action action)
+    {
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        action();
+        return GC.GetAllocatedBytesForCurrentThread() - before;
+    }
 }
 
 public class JpegParserTests

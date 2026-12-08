@@ -1,5 +1,3 @@
-using System.Globalization;
-
 namespace Charta.Svg;
 
 /// <summary>
@@ -257,7 +255,7 @@ internal static class SvgPathData
                 }
             }
 
-            return double.TryParse(data.AsSpan(start, _index - start), NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+            return SvgNumber.TryParse(data.AsSpan(start, _index - start), out value);
         }
 
         private void SkipSeparators()
