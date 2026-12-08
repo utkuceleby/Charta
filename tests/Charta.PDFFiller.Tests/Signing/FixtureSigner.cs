@@ -28,9 +28,11 @@ internal static class FixtureSigner
         var now = DateTimeOffset.UtcNow;
         using var created = request.CreateSelfSigned(now.AddDays(-1), now.AddYears(1));
 
-        // Round trip through an in-memory PKCS#12 so the key is a usable, ephemeral one on every platform.
+        // Round trip through an in-memory PKCS#12 so the key is usable for signing. macOS does not support
+        // ephemeral key sets; there the default flags keep the key in memory as well (no keychain import).
         const string password = "charta-fixture";
         var pfx = created.Export(X509ContentType.Pfx, password);
-        return X509CertificateLoader.LoadPkcs12(pfx, password, X509KeyStorageFlags.EphemeralKeySet);
+        var flags = OperatingSystem.IsMacOS() ? X509KeyStorageFlags.DefaultKeySet : X509KeyStorageFlags.EphemeralKeySet;
+        return X509CertificateLoader.LoadPkcs12(pfx, password, flags);
     }
 }
