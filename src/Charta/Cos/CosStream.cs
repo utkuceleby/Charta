@@ -15,10 +15,16 @@ internal sealed class CosStream(byte[] data) : CosValue
     /// <summary>Whether this stream is encrypted when the document is encrypted. False for the cross-reference stream.</summary>
     public bool Encrypt { get; init; } = true;
 
+    /// <summary>
+    /// True when <see cref="Data"/> is already filter-encoded (its /Filter entry is preset) and plaintext
+    /// with respect to encryption: the writer neither compresses it nor touches /Filter.
+    /// </summary>
+    public bool PreEncoded { get; init; }
+
     public override void Write(PdfWriter writer)
     {
         var payload = Data;
-        if (AllowCompression && writer.Options.CompressStreams)
+        if (!PreEncoded && AllowCompression && writer.Options.CompressStreams)
         {
             payload = Compress(Data);
             Dictionary[CosNames.Filter] = CosNames.FlateDecode;
@@ -27,7 +33,7 @@ internal sealed class CosStream(byte[] data) : CosValue
         // Encryption is applied after filters, so the crypt filter wraps the compressed bytes.
         if (writer.Encryptor is { } encryptor && Encrypt)
         {
-            payload = encryptor.EncryptData(payload);
+            payload = encryptor.EncryptData(payload, writer.CurrentObject.Number, writer.CurrentObject.Generation, isStream: true);
         }
 
         Dictionary[CosNames.Length] = new CosInteger(payload.Length);

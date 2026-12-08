@@ -18,9 +18,15 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The single exercise sequence of the pdf fuzz target; no SharpFuzz dependency inside it. -->
+    <Compile Include="..\Charta.Fuzz\PdfFuzzTarget.cs" Link="Reading\PdfFuzzTarget.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <None Include="Golden\**" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Data\**" CopyToOutputDirectory="PreserveNewest" />
     <None Include="PublicApi\*.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\Charta.Fuzz\corpus\pdf\*" Link="FuzzCorpus\pdf\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

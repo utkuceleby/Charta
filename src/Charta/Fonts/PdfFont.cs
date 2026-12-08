@@ -5,10 +5,21 @@ using Charta.Cos;
 
 namespace Charta.Fonts;
 
+/// <summary>How much of a TrueType font program is embedded (ISO 32000-2 §9.9).</summary>
+internal enum EmbeddingMode
+{
+    /// <summary>Only the glyphs used (retain-GID, no cmap), with a subset tag on the name (§9.9.2). The default.</summary>
+    Subset,
+
+    /// <summary>The whole font file, cmap included, so a viewer can lay out new text with it (editable form fields).</summary>
+    Full,
+}
+
 /// <summary>
-/// A font prepared for PDF embedding. Tracks which glyphs the document uses, then writes a subset
+/// A font prepared for PDF embedding. Tracks which glyphs the document uses, then writes a
 /// Type0/Identity-H composite font (ISO 32000-2 §9.7): fonts are always embedded and always composite —
-/// a single code path that PDF/A and PDF/UA both accept.
+/// a single code path that PDF/A and PDF/UA both accept. The font program is a subset by default, or the whole
+/// font with <see cref="EmbeddingMode.Full"/>.
 /// </summary>
 internal sealed class PdfFont
 {
@@ -16,14 +27,33 @@ internal sealed class PdfFont
     private readonly SortedSet<ushort> _usedGlyphs = [0];
     private readonly SortedDictionary<ushort, string> _glyphText = [];
     private bool _written;
+    private EmbeddingMode _mode;
 
     private PdfFont(SfntFont font) => _font = font;
 
-    public static PdfFont Parse(ReadOnlyMemory<byte> fontData, int ttcIndex = 0) =>
-        new(SfntFont.Parse(fontData, ttcIndex));
+    public static PdfFont Parse(ReadOnlyMemory<byte> fontData, int ttcIndex = 0, EmbeddingMode mode = EmbeddingMode.Subset) =>
+        new(SfntFont.Parse(fontData, ttcIndex)) { Mode = mode };
 
     /// <summary>Wraps an already-parsed font: the parse is shared, the usage tracking is per document.</summary>
-    public static PdfFont FromParsed(SfntFont font) => new(font);
+    public static PdfFont FromParsed(SfntFont font, EmbeddingMode mode = EmbeddingMode.Subset) => new(font) { Mode = mode };
+
+    /// <summary>
+    /// Subset (the default) or full embedding of the font program. It may change until the font is written (the glyphs
+    /// shaped so far are tracked in either mode); changing it afterwards throws <see cref="InvalidOperationException"/>.
+    /// </summary>
+    public EmbeddingMode Mode
+    {
+        get => _mode;
+        set
+        {
+            if (_written)
+            {
+                throw new InvalidOperationException("The font has already been written; its embedding mode can no longer change.");
+            }
+
+            _mode = value;
+        }
+    }
 
     public int UnitsPerEm => _font.UnitsPerEm;
 
@@ -77,22 +107,57 @@ internal sealed class PdfFont
         return new ShapedText(glyphs, widthFontUnits * 1000.0 / _font.UnitsPerEm, _font.UnitsPerEm);
     }
 
-    /// <summary>Writes the full font object graph; <paramref name="fontReference"/> becomes the Type0 font.</summary>
+    /// <summary>
+    /// Writes the font object graph through <paramref name="writer"/>; <paramref name="fontReference"/> (allocated by
+    /// the caller) becomes the Type0 font. The CIDFont, descriptor, font file and ToUnicode numbers are allocated here,
+    /// in that order, and the objects are written font file first — the layout the golden files pin.
+    /// </summary>
     public void Write(PdfWriter writer, CosReference fontReference)
     {
-        _written = true;
-
-        var subset = TrueTypeSubsetter.CreateSubset(_font, GlyphClosure.Compute(_font, _usedGlyphs));
-        var baseFont = CosName.Get(SubsetTag(subset) + "+" + _font.PostScriptName);
-
         var cidFontRef = writer.Allocate();
         var descriptorRef = writer.Allocate();
         var fontFileRef = writer.Allocate();
         var toUnicodeRef = writer.Allocate();
 
-        var fontFile = new CosStream(subset);
-        fontFile.Dictionary[CosNames.Length1] = new CosInteger(subset.Length);
-        writer.WriteObject(fontFileRef, fontFile);
+        // BuildObjects adds in the order font file, descriptor, CIDFont, ToUnicode, Type0.
+        var targets = new Queue<CosReference>([fontFileRef, descriptorRef, cidFontRef, toUnicodeRef, fontReference]);
+        _ = BuildObjects(value =>
+        {
+            var reference = targets.Dequeue();
+            writer.WriteObject(reference, value);
+            return reference;
+        });
+    }
+
+    /// <summary>
+    /// Emits the font's objects into any object graph through <paramref name="add"/> (for example
+    /// <c>PdfDocumentReader.Add</c>, or a writer-backed delegate) and returns the Type0 font's reference. Each object is
+    /// added after the objects it refers to, always in this order: FontFile2 stream, FontDescriptor, CIDFontType2
+    /// dictionary, ToUnicode CMap stream, Type0 dictionary (ISO 32000-2 §9.7.4, §9.8, §9.10.3). No text can be shaped
+    /// with the font afterwards.
+    /// </summary>
+    public CosReference BuildObjects(Func<CosValue, CosReference> add)
+    {
+        ArgumentNullException.ThrowIfNull(add);
+        _written = true;
+
+        byte[] program;
+        CosName baseFont;
+        if (Mode == EmbeddingMode.Full)
+        {
+            // The whole font, cmap included; not a subset, so the name carries no tag (§9.9.2).
+            program = _font.ToStandaloneFont();
+            baseFont = CosName.Get(_font.PostScriptName);
+        }
+        else
+        {
+            program = TrueTypeSubsetter.CreateSubset(_font, GlyphClosure.Compute(_font, _usedGlyphs));
+            baseFont = CosName.Get(SubsetTag(program) + "+" + _font.PostScriptName);
+        }
+
+        var fontFile = new CosStream(program);
+        fontFile.Dictionary[CosNames.Length1] = new CosInteger(program.Length);
+        var fontFileRef = add(fontFile);
 
         var scale = 1000.0 / _font.UnitsPerEm;
         var descriptor = new CosDictionary
@@ -110,7 +175,7 @@ internal sealed class PdfFont
             [CosNames.StemV] = new CosInteger(EstimateStemV(_font.WeightClass)),
             [CosNames.FontFile2] = fontFileRef,
         };
-        writer.WriteObject(descriptorRef, descriptor);
+        var descriptorRef = add(descriptor);
 
         var cidSystemInfo = new CosDictionary
         {
@@ -129,9 +194,9 @@ internal sealed class PdfFont
             [CosNames.W] = BuildWidths(scale),
             [CosNames.CidToGidMap] = CosNames.Identity,
         };
-        writer.WriteObject(cidFontRef, cidFont);
+        var cidFontRef = add(cidFont);
 
-        writer.WriteObject(toUnicodeRef, new CosStream(ToUnicodeCmap.Build(_glyphText)));
+        var toUnicodeRef = add(new CosStream(ToUnicodeCmap.Build(Mode == EmbeddingMode.Full ? FullGlyphText() : _glyphText)));
 
         var type0 = new CosDictionary
         {
@@ -142,14 +207,45 @@ internal sealed class PdfFont
             [CosNames.DescendantFonts] = new CosArray(cidFontRef),
             [CosNames.ToUnicode] = toUnicodeRef,
         };
-        writer.WriteObject(fontReference, type0);
+        return add(type0);
 
         int Scaled(int fontUnits) => (int)Math.Round(fontUnits * scale);
     }
 
-    /// <summary>W array with runs of consecutive glyph IDs: [ first [w w ...] first [w] ... ].</summary>
+    /// <summary>
+    /// The ToUnicode mapping of a fully embedded font: the text the shaper recorded for each glyph used, and for every
+    /// other glyph the lowest codepoint the cmap maps to it, so text that a viewer later lays out with the font (an
+    /// editable form field) extracts correctly (ISO 32000-2 §9.10.3).
+    /// </summary>
+    private SortedDictionary<ushort, string> FullGlyphText()
+    {
+        var text = new SortedDictionary<ushort, string>(_glyphText);
+        foreach (var (glyph, codepoint) in _font.ReverseCmap())
+        {
+            text.TryAdd(glyph, char.ConvertFromUtf32(codepoint));
+        }
+
+        return text;
+    }
+
+    /// <summary>
+    /// The CIDFont /W array (ISO 32000-2 §9.7.4.3). Full mode covers every glyph of the font, so a viewer that lays out
+    /// new text in an editable field finds the right widths; subset mode covers the glyphs used, as runs of consecutive
+    /// glyph IDs: [ first [w w ...] first [w] ... ].
+    /// </summary>
     private CosArray BuildWidths(double scale)
     {
+        if (Mode == EmbeddingMode.Full)
+        {
+            var all = new int[_font.NumGlyphs];
+            for (var gid = 0; gid < all.Length; gid++)
+            {
+                all[gid] = (int)Math.Round(_font.AdvanceWidth((ushort)gid) * scale);
+            }
+
+            return CompactWidths(all);
+        }
+
         var w = new CosArray();
         var gids = _usedGlyphs.ToList();
         var i = 0;
@@ -170,6 +266,49 @@ internal sealed class PdfFont
 
             w.Add(widths);
             i++;
+        }
+
+        return w;
+    }
+
+    /// <summary>
+    /// A compact /W array for the widths of CIDs 0..n-1 (§9.7.4.3): a run of two or more equal widths becomes
+    /// <c>c_first c_last w</c>; everything between such runs is grouped as <c>c [w1 w2 ...]</c>. Fonts with many
+    /// same-width glyphs (CJK, monospaced) stay small.
+    /// </summary>
+    internal static CosArray CompactWidths(IReadOnlyList<int> widths)
+    {
+        var w = new CosArray();
+        var i = 0;
+        while (i < widths.Count)
+        {
+            var runEnd = i;
+            while (runEnd + 1 < widths.Count && widths[runEnd + 1] == widths[i])
+            {
+                runEnd++;
+            }
+
+            if (runEnd > i)
+            {
+                w.Add(new CosInteger(i));
+                w.Add(new CosInteger(runEnd));
+                w.Add(new CosInteger(widths[i]));
+                i = runEnd + 1;
+                continue;
+            }
+
+            // Collect widths until the next run of equal widths starts.
+            var start = i;
+            var group = new CosArray();
+            do
+            {
+                group.Add(new CosInteger(widths[i]));
+                i++;
+            }
+            while (i < widths.Count && !(i + 1 < widths.Count && widths[i + 1] == widths[i]));
+
+            w.Add(new CosInteger(start));
+            w.Add(group);
         }
 
         return w;

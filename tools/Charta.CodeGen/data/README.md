@@ -15,3 +15,6 @@ https://www.unicode.org/Public/16.0.0/ucd/auxiliary/LineBreakTest.txt under the 
 
 To regenerate `src/Charta/Text/Generated/LineBreakData.g.cs` after a version bump, replace these
 files and run `dotnet run --project tools/Charta.CodeGen`.
+
+The `afm/` folder holds the Adobe Core 14 AFM files and the Adobe Symbol / ZapfDingbats Unicode tables used to
+generate `src/Charta/Fonts/Standard14/Standard14Metrics.g.cs`; see `afm/SOURCE.md` and `afm/NOTICE-Adobe-AFM.txt`.

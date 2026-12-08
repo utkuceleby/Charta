@@ -23,7 +23,8 @@ internal static class SyntheticFont
     /// (e.g. SemiBold = 600) can be exercised. When null, no OS/2 table is written and the face
     /// reads as the default weight.
     /// </param>
-    public static byte[] Build(char firstChar = 'A', int? weightClass = null)
+    /// <param name="familyName">The name table's family (name ID 1); tests that register several fonts give each its own.</param>
+    public static byte[] Build(char firstChar = 'A', int? weightClass = null, string familyName = "Charta Test")
     {
         var glyf = BuildGlyf(out var locaOffsets);
 
@@ -42,7 +43,7 @@ internal static class SyntheticFont
             ("cmap", BuildCmap(firstChar)),
             ("loca", loca.ToArray()),
             ("glyf", glyf),
-            ("name", BuildName()),
+            ("name", BuildName(familyName)),
             ("post", BuildPost()),
             ("GPOS", BuildGpos()),
         };
@@ -172,9 +173,9 @@ internal static class SyntheticFont
             .ToArray();
     }
 
-    private static byte[] BuildName()
+    private static byte[] BuildName(string familyName)
     {
-        var family = Encoding.BigEndianUnicode.GetBytes("Charta Test");
+        var family = Encoding.BigEndianUnicode.GetBytes(familyName);
         var subfamily = Encoding.BigEndianUnicode.GetBytes("Regular");
         var postScript = Encoding.BigEndianUnicode.GetBytes("ChartaTest");
 

@@ -1,8 +1,9 @@
 name: Fuzz
 
-# Coverage-guided fuzzing of Charta's binary parsers (SFNT fonts, PNG, JPEG) with SharpFuzz +
-# libfuzzer-dotnet. Never gates pushes or PRs — it runs on a weekly schedule and on demand. A crash
-# fails the job and uploads the reproducing input as an artifact.
+# Coverage-guided fuzzing with SharpFuzz + libfuzzer-dotnet: Charta's binary parsers (SFNT fonts, PNG,
+# JPEG, PDF) and the Charta.PDFFiller open, fill and save sequence (form). Never gates pushes or PRs — it
+# runs on a weekly schedule and on demand. A crash fails the job and uploads the reproducing input as an
+# artifact.
 
 on:
   workflow_dispatch:
@@ -11,7 +12,7 @@ on:
         description: Fuzzing time per target (seconds)
         default: "120"
       target:
-        description: Which parser to fuzz (sfnt, png, jpeg, or all)
+        description: Which target to fuzz (sfnt, png, jpeg, pdf, form, or all)
         default: all
   schedule:
     - cron: "0 4 * * 1" # Mondays 04:00 UTC
@@ -22,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [sfnt, png, jpeg]
+        target: [sfnt, png, jpeg, pdf, form]
     steps:
       - uses: actions/checkout@v4
 
@@ -53,8 +54,9 @@ jobs:
         run: |
           dotnet tool install --global SharpFuzz.CommandLine
           dotnet publish tests/Charta.Fuzz -c Release -o fuzz-bin
-          # Instrument the library under test (in place, in the harness output).
+          # Instrument the libraries under test (in place, in the harness output).
           ~/.dotnet/tools/sharpfuzz fuzz-bin/Charta.dll
+          ~/.dotnet/tools/sharpfuzz fuzz-bin/Charta.PDFFiller.dll
 
       - name: Fuzz ${{ matrix.target }}
         if: steps.gate.outputs.run == 'true'

@@ -222,6 +222,39 @@ Covers block flow, inline styling, lists, tables (with colspan/rowspan), rules, 
 type/`.class`/`#id` selectors. See the [package readme](src/Charta.Html/README.md) for the full
 support matrix.
 
+### Fill existing PDF forms
+
+The optional [`Charta.PDFFiller`](https://www.nuget.org/packages/Charta.PDFFiller) add-on fills the AcroForm of a PDF
+you already have: set text, check boxes, radio groups and choices, and Charta regenerates the appearances (non-Latin
+text falls back to a font that has the glyphs) and saves the result. A signed form is filled with an incremental
+update, so the original signature stays valid:
+
+```csharp
+using Charta.PDFFiller;
+
+using var form = PdfForm.Open("application.pdf");
+form.Text("applicant.name").SetValue("Ağrı Dağı İş Şubesi");
+form.CheckBox("newsletter").Check();
+form.Choice("country").Select("TR");
+
+var result = form.Save("application-filled.pdf");   // Auto: incremental for signed forms, a rewrite otherwise
+foreach (var diagnostic in result.Diagnostics)
+{
+    Console.WriteLine(diagnostic);                    // what was repaired, substituted or invalidated
+}
+```
+
+Flatten the filled fields into the page when the document should no longer be editable, and turn strict mode on to
+make any error-level diagnostic (a missing glyph, a broken signature) an exception instead of a note:
+
+```csharp
+form.Save("receipt.pdf", new PdfFormSaveOptions { Flatten = FlattenScope.All, Strict = true });
+```
+
+Problems in the input never throw; they come back as diagnostics. See the
+[package readme](src/Charta.PDFFiller/README.md) for the field API, the save modes and protection rules, fonts,
+XFA, PDF/A and PDF/UA behaviour, and the limits (no JavaScript, no dynamic XFA rendering).
+
 ### Fonts on servers and in Docker
 
 Register fonts explicitly — output becomes reproducible and independent of what the host has
@@ -255,7 +288,7 @@ Text supports letter-spacing (`.LetterSpacing(2)`), and rich-text spans support 
 ## Design principles
 
 - **MIT forever.** No dual-license switch, no revenue gates. The trademark is the only reserved right.
-- **Zero dependencies in the core.** The `Charta` package references nothing but the BCL. Optional capabilities (HarfBuzz shaping, HTML rendering) live in opt-in add-on packages.
+- **Zero dependencies in the core.** The `Charta` package references nothing but the BCL. Optional capabilities (HarfBuzz shaping, HTML rendering, digital signatures, filling existing forms) live in opt-in add-on packages.
 - **Never throw on overflow.** Content that does not fit is clipped, shrunk, or expanded according to policy — and reported through layout diagnostics. Exceptions are opt-in, for CI strictness.
 - **Streaming by default.** Pages are serialized and flushed as they finish. Memory stays flat whether the document has 5 pages or 5,000.
 - **NativeAOT and trimming clean.** No reflection, no runtime code generation. Verified by a publish-and-run gate in CI.
@@ -273,6 +306,7 @@ Text supports letter-spacing (`.LetterSpacing(2)`), and rich-text spans support 
 | M6 | RTL and complex-script shaping (optional add-on) |
 | M7 | PDF/A-2b/3b and PDF/UA |
 | M8 | HTML/CSS subset rendering |
+| M9 | Fill existing PDF forms: AcroForm filling, appearances, flattening, signature-safe incremental saves (optional add-on) |
 
 ## License
 

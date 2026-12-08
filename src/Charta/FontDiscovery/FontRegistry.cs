@@ -1,3 +1,6 @@
+using Charta.Fonts;
+using Charta.Reading;
+
 namespace Charta.FontDiscovery;
 
 /// <summary>
@@ -13,8 +16,25 @@ internal sealed class FontRegistry
     private readonly object _gate = new();
     private List<FontFace>? _system;
     private readonly bool _useSystemFonts;
+    private readonly LruCache<(string Family, int Weight, bool Italic), FontFace?> _resolved = new(ResolutionCacheCapacity, ResolutionKeyComparer.Instance);
+    private readonly HashSet<FontFace> _unloadable = [];
+
+    /// <summary>The most (family, weight, italic) resolutions <see cref="ResolveCovering"/> keeps.</summary>
+    internal const int ResolutionCacheCapacity = 256;
 
     public FontRegistry(bool useSystemFonts = true) => _useSystemFonts = useSystemFonts;
+
+    /// <summary>The number of resolutions currently cached (at most <see cref="ResolutionCacheCapacity"/>).</summary>
+    internal int CachedResolutionCount
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return (int)_resolved.TotalSize;
+            }
+        }
+    }
 
     /// <summary>Registers every face in the given font data. Returns the faces found.</summary>
     public IReadOnlyList<FontFace> Register(ReadOnlyMemory<byte> fontData)
@@ -23,6 +43,7 @@ internal sealed class FontRegistry
         lock (_gate)
         {
             _registered.AddRange(faces);
+            _resolved.Clear();
         }
 
         return faces;
@@ -34,6 +55,7 @@ internal sealed class FontRegistry
         lock (_gate)
         {
             _registered.AddRange(faces);
+            _resolved.Clear();
         }
 
         return faces;
@@ -51,6 +73,82 @@ internal sealed class FontRegistry
             return ResolveIn(_registered, familyName, weight, italic)
                 ?? (_useSystemFonts ? ResolveIn(SystemFaces(), familyName, weight, italic) : null);
         }
+    }
+
+    /// <summary>
+    /// The face of the first family in <paramref name="families"/> (list order) that resolves and whose cmap maps
+    /// <paramref name="codepoint"/> — per-character fallback. Each family resolves as <see cref="Resolve"/> does (nearest
+    /// weight, then italic agreement). The result per (family, weight, italic), with the family compared
+    /// case-insensitively as <see cref="Resolve"/> does, is cached until the next registration, in an LRU cache of
+    /// <see cref="ResolutionCacheCapacity"/> entries (the registry is process-wide). A face whose font data cannot be
+    /// loaded or parsed counts as not covering, and the failure is remembered for that face, so it is not retried on
+    /// every call. Returns null when no family covers the codepoint.
+    /// </summary>
+    public FontFace? ResolveCovering(IReadOnlyList<string> families, int codepoint, int weight = 400, bool italic = false)
+    {
+        ArgumentNullException.ThrowIfNull(families);
+        foreach (var family in families)
+        {
+            if (ResolveCached(family, weight, italic) is { } face && Covers(face, codepoint))
+            {
+                return face;
+            }
+        }
+
+        return null;
+    }
+
+    private FontFace? ResolveCached(string family, int weight, bool italic)
+    {
+        lock (_gate)
+        {
+            var key = (family, weight, italic);
+            if (!_resolved.TryGet(key, out var face))
+            {
+                face = ResolveIn(_registered, family, weight, italic)
+                    ?? (_useSystemFonts ? ResolveIn(SystemFaces(), family, weight, italic) : null);
+                _resolved.Add(key, face, 1);
+            }
+
+            return face;
+        }
+    }
+
+    private bool Covers(FontFace face, int codepoint)
+    {
+        lock (_gate)
+        {
+            if (_unloadable.Contains(face))
+            {
+                return false;
+            }
+        }
+
+        try
+        {
+            return face.GetParsedFont().MapCodepoint(codepoint) != 0;
+        }
+        catch (Exception ex) when (ex is FontFormatException or IOException or UnauthorizedAccessException)
+        {
+            lock (_gate)
+            {
+                _unloadable.Add(face);
+            }
+
+            return false;
+        }
+    }
+
+    /// <summary>(family, weight, italic) keys with the family compared ordinal-ignore-case, as <see cref="ResolveIn"/> matches it.</summary>
+    private sealed class ResolutionKeyComparer : IEqualityComparer<(string Family, int Weight, bool Italic)>
+    {
+        public static readonly ResolutionKeyComparer Instance = new();
+
+        public bool Equals((string Family, int Weight, bool Italic) x, (string Family, int Weight, bool Italic) y) =>
+            string.Equals(x.Family, y.Family, StringComparison.OrdinalIgnoreCase) && x.Weight == y.Weight && x.Italic == y.Italic;
+
+        public int GetHashCode((string Family, int Weight, bool Italic) obj) =>
+            HashCode.Combine(StringComparer.OrdinalIgnoreCase.GetHashCode(obj.Family), obj.Weight, obj.Italic);
     }
 
     /// <summary>Best registered face regardless of family — the default when no family was requested.</summary>

@@ -45,6 +45,27 @@ internal sealed class SfntFont
 
     public short CapHeight { get; }
 
+    /// <summary>OS/2 fsType: the font's embedding licensing rights (ISO/IEC 14496-22, 'OS/2' table); 0 when there is no OS/2 table.</summary>
+    public ushort FsType { get; }
+
+    /// <summary>
+    /// The embedding permission that <see cref="FsType"/> grants for embedding the font's outlines. Bits 0x0002
+    /// (restricted), 0x0004 (preview and print) and 0x0008 (editable) are the usage permissions; none set means
+    /// installable. When an older font sets several of them, the least restrictive one applies (ISO/IEC 14496-22 OS/2
+    /// fsType). Bit 0x0200 (bitmap embedding only) allows no outline embedding, so it counts as restricted whatever the
+    /// usage bits say. A font without an OS/2 table is installable.
+    /// </summary>
+    public EmbeddingPermission Embedding => (FsType & 0x0200) != 0 ? EmbeddingPermission.Restricted : (FsType & 0x000E) switch
+    {
+        0 => EmbeddingPermission.Installable,
+        var bits when (bits & 0x0008) != 0 => EmbeddingPermission.Editable,
+        var bits when (bits & 0x0004) != 0 => EmbeddingPermission.PreviewPrint,
+        _ => EmbeddingPermission.Restricted,
+    };
+
+    /// <summary>True when the font was read from a TrueType collection ('ttcf'): <see cref="RawData"/> is then the whole collection.</summary>
+    public bool IsCollectionFace { get; }
+
     private SfntFont(
         ReadOnlyMemory<byte> file,
         Dictionary<string, (int, int)> tables,
@@ -62,7 +83,9 @@ internal sealed class SfntFont
         string postScriptName,
         double italicAngle,
         ushort weightClass,
-        short capHeight)
+        short capHeight,
+        ushort fsType,
+        bool isCollectionFace)
     {
         _file = file;
         _tables = tables;
@@ -81,14 +104,17 @@ internal sealed class SfntFont
         ItalicAngle = italicAngle;
         WeightClass = weightClass;
         CapHeight = capHeight;
+        FsType = fsType;
+        IsCollectionFace = isCollectionFace;
     }
 
     public static SfntFont Parse(ReadOnlyMemory<byte> data, int ttcIndex = 0)
     {
         var reader = new SfntReader(data.Span);
         var version = reader.ReadUInt32();
+        var isCollectionFace = version == TtcTag;
 
-        if (version == TtcTag)
+        if (isCollectionFace)
         {
             reader.Skip(4); // TTC version
             var numFonts = ReadOffset(ref reader);
@@ -179,7 +205,15 @@ internal sealed class SfntFont
             throw new FontFormatException($"numberOfHMetrics {numberOfHMetrics} is invalid for {numGlyphs} glyphs.");
         }
 
-        _ = Require(data, tables, "hmtx");
+        // AdvanceWidth reads only the longHorMetric array (4 bytes per entry); the left side bearings that follow it
+        // (ISO/IEC 14496-22 'hmtx') are never read, and many shipped fonts cut that tail short, so it is not required.
+        var hmtx = Require(data, tables, "hmtx");
+        var hmtxLength = numberOfHMetrics * 4;
+        if (hmtx.Length < hmtxLength)
+        {
+            throw new FontFormatException($"The hmtx table has {hmtx.Length} bytes; {numberOfHMetrics} metrics need {hmtxLength}.");
+        }
+
         _ = Require(data, tables, "loca");
         _ = Require(data, tables, "glyf");
 
@@ -201,12 +235,19 @@ internal sealed class SfntFont
 
         ushort weightClass = 400;
         short capHeight = 0;
+        ushort fsType = 0;
         if (tables.TryGetValue("OS/2", out var os2Entry) && os2Entry.Item2 >= 6)
         {
             var os2Reader = new SfntReader(data.Span.Slice(os2Entry.Item1, os2Entry.Item2));
             var os2Version = os2Reader.ReadUInt16();
             os2Reader.Skip(2); // xAvgCharWidth
             weightClass = os2Reader.ReadUInt16();
+            if (os2Entry.Item2 >= 10)
+            {
+                os2Reader.Position = 8;
+                fsType = os2Reader.ReadUInt16();
+            }
+
             if (os2Version >= 2 && os2Entry.Item2 >= 90)
             {
                 os2Reader.Position = 88;
@@ -236,11 +277,40 @@ internal sealed class SfntFont
             postScriptName,
             italicAngle,
             weightClass,
-            capHeight);
+            capHeight,
+            fsType,
+            isCollectionFace);
     }
 
     /// <summary>The original font file bytes (or TTC slice) — needed by shapers that parse independently.</summary>
     public ReadOnlyMemory<byte> RawData => _file;
+
+    /// <summary>
+    /// The face as a standalone font file: <see cref="RawData"/> itself for a single font, otherwise this face's tables
+    /// reassembled without the collection (every table copied verbatim except 'head', whose checkSumAdjustment is
+    /// recomputed for the new file).
+    /// </summary>
+    public byte[] ToStandaloneFont()
+    {
+        if (!IsCollectionFace)
+        {
+            return _file.ToArray();
+        }
+
+        var tables = new List<(string, byte[])>(_tables.Count);
+        foreach (var (tag, (offset, length)) in _tables)
+        {
+            var data = _file.Slice(offset, length).ToArray();
+            if (tag == "head" && data.Length >= 12)
+            {
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(8), 0);
+            }
+
+            tables.Add((tag, data));
+        }
+
+        return SfntAssembler.Assemble(tables);
+    }
 
     public bool TryGetTable(string tag, out ReadOnlyMemory<byte> table)
     {
@@ -253,6 +323,9 @@ internal sealed class SfntFont
         table = default;
         return false;
     }
+
+    /// <summary>The lowest Unicode codepoint the cmap maps to each glyph (the inverse cmap); empty without a cmap.</summary>
+    public Dictionary<ushort, int> ReverseCmap() => _cmap?.FirstCodepointPerGlyph() ?? [];
 
     /// <summary>Maps a Unicode codepoint to a glyph ID; 0 (.notdef) when unmapped or when the font has no cmap.</summary>
     public ushort MapCodepoint(int codepoint) => _cmap?.Map(codepoint) ?? 0;
@@ -385,4 +458,20 @@ internal sealed class SfntFont
 
         return sb.ToString();
     }
+}
+
+/// <summary>The embedding licensing right of a font (ISO/IEC 14496-22 OS/2 fsType), least to most restrictive.</summary>
+internal enum EmbeddingPermission
+{
+    /// <summary>fsType 0: may be embedded and permanently installed.</summary>
+    Installable,
+
+    /// <summary>Bit 0x0008: may be embedded, and the document may be edited with it.</summary>
+    Editable,
+
+    /// <summary>Bit 0x0004: may be embedded for preview and print only; the document must stay read-only.</summary>
+    PreviewPrint,
+
+    /// <summary>Bit 0x0002: must not be embedded without the legal owner's permission; also bit 0x0200 (bitmap embedding only, no outlines).</summary>
+    Restricted,
 }

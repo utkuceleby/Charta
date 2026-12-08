@@ -39,4 +39,8 @@ public static class FontManager
 
     internal static FontFace? ResolveDefault(int weight, bool italic) =>
         Registry.ResolveAnyRegistered(weight, italic);
+
+    /// <summary>The first family, in list order, whose face maps the codepoint (see <see cref="FontRegistry.ResolveCovering"/>).</summary>
+    internal static FontFace? ResolveCovering(IReadOnlyList<string> families, int codepoint, int weight, bool italic) =>
+        Registry.ResolveCovering(families, codepoint, weight, italic);
 }

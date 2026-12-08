@@ -22,11 +22,13 @@ internal sealed class CosBoolean : CosValue
     public static readonly CosBoolean True = new(true);
     public static readonly CosBoolean False = new(false);
 
-    private readonly bool _value;
+    private CosBoolean(bool value) => Value = value;
 
-    private CosBoolean(bool value) => _value = value;
+    public bool Value { get; }
 
-    public override void Write(PdfWriter writer) => writer.WriteAscii(_value ? "true" : "false");
+    public static CosBoolean Of(bool value) => value ? True : False;
+
+    public override void Write(PdfWriter writer) => writer.WriteAscii(Value ? "true" : "false");
 }
 
 internal sealed class CosInteger(long value) : CosValue
@@ -42,7 +44,17 @@ internal sealed class CosReal(double value) : CosValue
 
     public override void Write(PdfWriter writer) => writer.WriteAscii(Format(Value));
 
-    /// <summary>Formats with capped precision and no exponent so output stays deterministic across platforms.</summary>
-    internal static string Format(double value) =>
-        value.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture);
+    /// <summary>The largest magnitude a real may have (ISO 32000-2 Annex C, Table C.1: about ±3.403 × 10^38).</summary>
+    internal const double MaxMagnitude = 3.4e38;
+
+    /// <summary>
+    /// Formats with capped precision and no exponent so output stays deterministic across platforms. A magnitude past
+    /// <see cref="MaxMagnitude"/> is clamped to it, so the token stays a valid PDF real of bounded length; a value that is
+    /// not finite is written as 0, never as "NaN" or "Infinity".
+    /// </summary>
+    internal static string Format(double value)
+    {
+        var safe = double.IsFinite(value) ? Math.Clamp(value, -MaxMagnitude, MaxMagnitude) : 0;
+        return safe.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture);
+    }
 }

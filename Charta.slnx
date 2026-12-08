@@ -7,12 +7,14 @@
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/Charta.Html/Charta.Html.csproj" />
+    <Project Path="src/Charta.PDFFiller/Charta.PDFFiller.csproj" />
     <Project Path="src/Charta.Shaping.HarfBuzz/Charta.Shaping.HarfBuzz.csproj" />
     <Project Path="src/Charta.Signing/Charta.Signing.csproj" />
     <Project Path="src/Charta/Charta.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Charta.Html.Tests/Charta.Html.Tests.csproj" />
+    <Project Path="tests/Charta.PDFFiller.Tests/Charta.PDFFiller.Tests.csproj" />
     <Project Path="tests/Charta.Shaping.HarfBuzz.Tests/Charta.Shaping.HarfBuzz.Tests.csproj" />
     <Project Path="tests/Charta.Signing.Tests/Charta.Signing.Tests.csproj" />
     <Project Path="tests/Charta.Smoke/Charta.Smoke.csproj" />

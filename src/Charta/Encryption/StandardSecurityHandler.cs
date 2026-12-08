@@ -74,8 +74,12 @@ internal sealed class StandardSecurityHandler : IStreamEncryptor
         aes.EncryptEcb(block, PaddingMode.None).CopyTo(_perms.AsSpan());
     }
 
-    /// <summary>Encrypts one string or stream: a random 16-byte IV followed by AES-256-CBC ciphertext.</summary>
-    public byte[] EncryptData(ReadOnlySpan<byte> data)
+    /// <summary>
+    /// Encrypts one string or stream: a random 16-byte IV followed by AES-256-CBC ciphertext. AES-256 uses
+    /// one file key and one crypt filter (/StdCF) for every object, so the object number, generation and
+    /// string/stream kind are ignored.
+    /// </summary>
+    public byte[] EncryptData(ReadOnlySpan<byte> data, int objectNumber, int generation, bool isStream)
     {
         Span<byte> iv = stackalloc byte[16];
         RandomNumberGenerator.Fill(iv);
@@ -121,7 +125,7 @@ internal sealed class StandardSecurityHandler : IStreamEncryptor
     }
 
     /// <summary>The revision-6 password hash (Algorithm 2.B): AES-cycled SHA-256/384/512 rounds.</summary>
-    private static byte[] Hash2B(byte[] password, byte[] salt, byte[] udata)
+    internal static byte[] Hash2B(byte[] password, byte[] salt, byte[] udata)
     {
         var k = SHA256.HashData(Concat(password, salt, udata));
         var round = 0;

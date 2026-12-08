@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+using System.Text;
 using Charta.Fonts;
 using Charta.Smoke;
 using Xunit;
@@ -58,6 +60,60 @@ public class SfntFontTests
 
         var ex = Assert.Throws<FontFormatException>(() => SfntFont.Parse(otto));
         Assert.Contains("CFF", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Parse_TruncatedHmtx_ThrowsFontFormatException()
+    {
+        // numberOfHMetrics is 4, so hmtx needs 16 bytes; cut to 6, a later AdvanceWidth(2) would read past the table.
+        var font = SyntheticFont.Build();
+        SetTableLength(font, "hmtx", 6);
+
+        var ex = Assert.Throws<FontFormatException>(() => SfntFont.Parse(font));
+        Assert.Contains("hmtx", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Parse_HmtxWithoutTheLeftSideBearings_StillParses()
+    {
+        // maxp says 6 glyphs, hhea 4 metrics: a complete hmtx is 4*4 + 2*2 = 20 bytes, the font has 16. Only the metrics
+        // array is read (AdvanceWidth), so a short left-side-bearing tail is harmless and many real fonts have one.
+        var font = SyntheticFont.Build();
+        var (maxp, _) = FindTable(font, "maxp");
+        BinaryPrimitives.WriteUInt16BigEndian(font.AsSpan(maxp + 4), 6);
+
+        var parsed = SfntFont.Parse(font);
+
+        Assert.Equal(6, parsed.NumGlyphs);
+        Assert.Equal(SfntFont.Parse(SyntheticFont.Build()).AdvanceWidth(2), parsed.AdvanceWidth(2));
+        Assert.Equal(SfntFont.Parse(SyntheticFont.Build()).AdvanceWidth(5), parsed.AdvanceWidth(5));
+    }
+
+    private static void SetTableLength(byte[] font, string tag, uint length)
+    {
+        var record = FindRecord(font, tag);
+        BinaryPrimitives.WriteUInt32BigEndian(font.AsSpan(record + 12), length);
+    }
+
+    private static (int Offset, int Length) FindTable(byte[] font, string tag)
+    {
+        var record = font.AsSpan(FindRecord(font, tag));
+        return ((int)BinaryPrimitives.ReadUInt32BigEndian(record[8..]), (int)BinaryPrimitives.ReadUInt32BigEndian(record[12..]));
+    }
+
+    private static int FindRecord(byte[] font, string tag)
+    {
+        var numTables = BinaryPrimitives.ReadUInt16BigEndian(font.AsSpan(4));
+        for (var i = 0; i < numTables; i++)
+        {
+            var record = 12 + (i * 16);
+            if (Encoding.ASCII.GetString(font, record, 4) == tag)
+            {
+                return record;
+            }
+        }
+
+        throw new InvalidOperationException($"No '{tag}' table");
     }
 
     [Fact]

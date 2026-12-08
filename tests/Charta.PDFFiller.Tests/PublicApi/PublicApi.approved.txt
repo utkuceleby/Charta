@@ -1,0 +1,186 @@
+namespace Charta.PDFFiller
+{
+    public sealed class CheckBoxField : Charta.PDFFiller.FormField
+    {
+        public bool IsChecked { get; }
+        public System.Collections.Generic.IReadOnlyList<string> OnStates { get; }
+        public Charta.PDFFiller.CheckBoxField Check() { }
+        public Charta.PDFFiller.CheckBoxField SetChecked(bool value) { }
+        public Charta.PDFFiller.CheckBoxField SetExportValue(string onState) { }
+        public Charta.PDFFiller.CheckBoxField Uncheck() { }
+    }
+    public sealed class ChoiceField : Charta.PDFFiller.FormField
+    {
+        public bool IsEditable { get; }
+        public bool IsMultiSelect { get; }
+        public System.Collections.Generic.IReadOnlyList<Charta.PDFFiller.ChoiceOption> Options { get; }
+        public System.Collections.Generic.IReadOnlyList<string> SelectedValues { get; }
+        public Charta.PDFFiller.ChoiceField Clear() { }
+        public Charta.PDFFiller.ChoiceField Select(params string[] values) { }
+    }
+    public readonly struct ChoiceOption : System.IEquatable<Charta.PDFFiller.ChoiceOption>
+    {
+        public ChoiceOption(string ExportValue, string DisplayText) { }
+        public string DisplayText { get; init; }
+        public string ExportValue { get; init; }
+    }
+    public abstract class FlattenScope
+    {
+        public System.Collections.Generic.IReadOnlyList<string> FieldNames { get; }
+        public bool IsAll { get; }
+        public bool IsNone { get; }
+        public static Charta.PDFFiller.FlattenScope All { get; }
+        public static Charta.PDFFiller.FlattenScope None { get; }
+        public static Charta.PDFFiller.FlattenScope Fields(params string[] fullNames) { }
+    }
+    public sealed class FormDiagnostic
+    {
+        public Charta.PDFFiller.FormDiagnosticCode Code { get; }
+        public string? FieldName { get; }
+        public string Message { get; }
+        public Charta.PDFFiller.FormDiagnosticSeverity Severity { get; }
+        public override string ToString() { }
+    }
+    public enum FormDiagnosticCode
+    {
+        FileRepaired = 0,
+        ObjectSkipped = 1,
+        ValueExceedsMaxLen = 2,
+        CombIgnored = 3,
+        RichTextRemoved = 4,
+        MissingGlyph = 5,
+        FontSubstituted = 6,
+        FontEmbeddingRestricted = 7,
+        FallbackNotEditable = 8,
+        AppearanceOverflow = 9,
+        AppearanceSkipped = 10,
+        SignatureInvalidated = 11,
+        UsageRightsRemoved = 12,
+        ChangeNotPermittedBySignature = 13,
+        XfaRemoved = 14,
+        XfaStale = 15,
+        XfaOnlyFormUnsupported = 16,
+        ConformanceNotGuaranteed = 17,
+        IncrementalNotPossible = 18,
+        NeedAppearancesKept = 19,
+    }
+    public enum FormDiagnosticSeverity
+    {
+        Info = 0,
+        Warning = 1,
+        Error = 2,
+    }
+    public abstract class FormField
+    {
+        public string FullName { get; }
+        public bool IsNoExport { get; }
+        public bool IsReadOnly { get; }
+        public bool IsRequired { get; }
+        public Charta.PDFFiller.FormFieldKind Kind { get; }
+        public string PartialName { get; }
+        public string? ToolTip { get; }
+        public string? Value { get; }
+        public int WidgetCount { get; }
+    }
+    public enum FormFieldKind
+    {
+        Text = 0,
+        CheckBox = 1,
+        RadioGroup = 2,
+        ComboBox = 3,
+        ListBox = 4,
+        PushButton = 5,
+        Signature = 6,
+    }
+    public sealed class FormSaveResult
+    {
+        public System.Collections.Generic.IReadOnlyList<Charta.PDFFiller.FormDiagnostic> Diagnostics { get; }
+        public Charta.PDFFiller.SaveMode UsedMode { get; }
+    }
+    public interface IFieldStyle
+    {
+        Charta.PDFFiller.IFieldStyle FontColor(Charta.Color color);
+        Charta.PDFFiller.IFieldStyle FontFamily(string family);
+        Charta.PDFFiller.IFieldStyle FontSize(double points);
+    }
+    public sealed class PdfForm : System.IDisposable
+    {
+        public System.Collections.Generic.IReadOnlyList<Charta.PDFFiller.FormDiagnostic> Diagnostics { get; }
+        public System.Collections.Generic.IReadOnlyList<Charta.PDFFiller.FormField> Fields { get; }
+        public bool IsEncrypted { get; }
+        public bool IsSigned { get; }
+        public bool IsXfaForm { get; }
+        public Charta.PDFFiller.CheckBoxField CheckBox(string fullName) { }
+        public Charta.PDFFiller.ChoiceField Choice(string fullName) { }
+        public void Dispose() { }
+        public Charta.PDFFiller.PushButtonField PushButton(string fullName) { }
+        public Charta.PDFFiller.RadioGroupField RadioGroup(string fullName) { }
+        public Charta.PDFFiller.FormSaveResult Save(System.IO.Stream output, Charta.PDFFiller.PdfFormSaveOptions? options = null) { }
+        public Charta.PDFFiller.FormSaveResult Save(string path, Charta.PDFFiller.PdfFormSaveOptions? options = null) { }
+        public Charta.PDFFiller.SignatureField Signature(string fullName) { }
+        public Charta.PDFFiller.TextField Text(string fullName) { }
+        public bool TryGetField(string fullName, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out Charta.PDFFiller.FormField? field) { }
+        public static Charta.PDFFiller.PdfForm Open(System.IO.Stream stream, Charta.PDFFiller.PdfFormOpenOptions? options = null) { }
+        public static Charta.PDFFiller.PdfForm Open(byte[] bytes, Charta.PDFFiller.PdfFormOpenOptions? options = null) { }
+        public static Charta.PDFFiller.PdfForm Open(string path, Charta.PDFFiller.PdfFormOpenOptions? options = null) { }
+    }
+    public class PdfFormException : System.Exception
+    {
+        public PdfFormException() { }
+        public PdfFormException(string message) { }
+        public PdfFormException(string message, System.Exception innerException) { }
+    }
+    public sealed class PdfFormOpenOptions
+    {
+        public PdfFormOpenOptions() { }
+        public string? Password { get; init; }
+        public bool Strict { get; init; }
+    }
+    public sealed class PdfFormPasswordException : Charta.PDFFiller.PdfFormException
+    {
+        public PdfFormPasswordException() { }
+        public PdfFormPasswordException(string message) { }
+        public PdfFormPasswordException(string message, System.Exception innerException) { }
+    }
+    public sealed class PdfFormSaveOptions
+    {
+        public PdfFormSaveOptions() { }
+        public bool ClearNeedAppearances { get; init; }
+        public System.Collections.Generic.IReadOnlyList<string>? FallbackFonts { get; init; }
+        public Charta.PDFFiller.FlattenScope Flatten { get; init; }
+        public bool KeepXfa { get; init; }
+        public Charta.PDFFiller.SaveMode Mode { get; init; }
+        public bool Strict { get; init; }
+    }
+    public sealed class PushButtonField : Charta.PDFFiller.FormField
+    {
+        public string? Caption { get; }
+        public Charta.PDFFiller.PushButtonField SetCaption(string caption) { }
+    }
+    public sealed class RadioGroupField : Charta.PDFFiller.FormField
+    {
+        public System.Collections.Generic.IReadOnlyList<string> Options { get; }
+        public string? SelectedValue { get; }
+        public Charta.PDFFiller.RadioGroupField Clear() { }
+        public Charta.PDFFiller.RadioGroupField Select(string exportValue) { }
+    }
+    public enum SaveMode
+    {
+        Auto = 0,
+        Incremental = 1,
+        FullRewrite = 2,
+    }
+    public sealed class SignatureField : Charta.PDFFiller.FormField
+    {
+        public bool IsSigned { get; }
+    }
+    public sealed class TextField : Charta.PDFFiller.FormField
+    {
+        public bool IsComb { get; }
+        public bool IsMultiline { get; }
+        public bool IsPassword { get; }
+        public int? MaxLength { get; }
+        public Charta.PDFFiller.TextField SetValue(string value) { }
+        public Charta.PDFFiller.TextField SetValue(string value, System.Action<Charta.PDFFiller.IFieldStyle> style) { }
+    }
+}

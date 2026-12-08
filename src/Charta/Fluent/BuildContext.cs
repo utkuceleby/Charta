@@ -11,7 +11,11 @@ namespace Charta.Fluent;
 /// </summary>
 internal sealed class BuildContext
 {
-    private static readonly string[] DefaultFamilies =
+    /// <summary>
+    /// The families tried, in order, for the default font when no font is registered. The form filler
+    /// (Charta.PDFFiller) reads it as its default fallback list instead of keeping a copy.
+    /// </summary>
+    internal static IReadOnlyList<string> DefaultFamilies { get; } =
         ["Segoe UI", "Arial", "Helvetica Neue", "Helvetica", "DejaVu Sans", "Liberation Sans", "Noto Sans"];
 
     private readonly Dictionary<FontFace, PdfFont> _fonts = [];

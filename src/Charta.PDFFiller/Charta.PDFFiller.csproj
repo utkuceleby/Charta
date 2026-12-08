@@ -1,0 +1,60 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <PackageId>Charta.PDFFiller</PackageId>
+    <Version>1.0.0</Version>
+    <Authors>Utku Celebi</Authors>
+    <Description>Fill existing PDF forms (AcroForm) with Charta: set text, check boxes, radio groups and choices, regenerate appearances, flatten, and save incrementally or as a full rewrite. Permanently MIT licensed, written from the ISO 32000-2 specification, no native dependencies.</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageTags>pdf;charta;forms;acroform;fill</PackageTags>
+    <PackageProjectUrl>https://github.com/utkuceleby/Charta</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/utkuceleby/Charta</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Charta.PDFFiller.Tests" />
+    <None Include="README.md" Pack="true" PackagePath="\" />
+    <None Include="..\..\THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="\" />
+    <ProjectReference Include="..\Charta\Charta.csproj" />
+  </ItemGroup>
+
+  <!--
+    This package uses internal members of Charta (InternalsVisibleTo in Charta.csproj), so it only works with the minor
+    version it was built against. A ProjectReference packs as the open range ">= <version of Charta>"; the target below
+    narrows that dependency in the nuspec to [ChartaMinVersion, ChartaMaxVersion). Raise both numbers together whenever
+    Charta's minor version changes: the build fails while Charta's <Version> is outside the range.
+  -->
+  <PropertyGroup>
+    <ChartaMinVersion>1.15.0</ChartaMinVersion>
+    <ChartaMaxVersion>1.16.0</ChartaMaxVersion>
+    <ChartaDependencyRange>[$(ChartaMinVersion), $(ChartaMaxVersion))</ChartaDependencyRange>
+  </PropertyGroup>
+
+  <Target Name="CheckChartaVersionInRange" BeforeTargets="BeforeBuild">
+    <XmlPeek XmlInputPath="$(MSBuildThisFileDirectory)..\Charta\Charta.csproj" Query="/Project/PropertyGroup/Version/text()">
+      <Output TaskParameter="Result" PropertyName="_ChartaVersion" />
+    </XmlPeek>
+    <Error
+      Condition="'$(_ChartaVersion)' == '' Or !$([MSBuild]::VersionGreaterThanOrEquals('$(_ChartaVersion)', '$(ChartaMinVersion)')) Or !$([MSBuild]::VersionLessThan('$(_ChartaVersion)', '$(ChartaMaxVersion)'))"
+      Text="Charta's version '$(_ChartaVersion)' is outside the dependency range $(ChartaDependencyRange) of Charta.PDFFiller. Update ChartaMinVersion and ChartaMaxVersion in Charta.PDFFiller.csproj." />
+  </Target>
+
+  <Target Name="NarrowChartaDependencyRange" AfterTargets="_GetProjectReferenceVersions">
+    <ItemGroup>
+      <_ProjectReferencesWithVersions Condition="'%(Filename)' == 'Charta'" ProjectVersion="$(ChartaDependencyRange)" />
+    </ItemGroup>
+  </Target>
+
+</Project>

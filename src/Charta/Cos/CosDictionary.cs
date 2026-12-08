@@ -22,6 +22,42 @@ internal sealed class CosDictionary : CosValue
         }
     }
 
+    public int Count => _items.Count;
+
+    public IEnumerable<KeyValuePair<CosName, CosValue>> Entries => _items;
+
+    public bool TryGetValue(CosName key, out CosValue value)
+    {
+        foreach (var item in _items)
+        {
+            if (item.Key.Equals(key))
+            {
+                value = item.Value;
+                return true;
+            }
+        }
+
+        value = null!;
+        return false;
+    }
+
+    public CosValue? Get(CosName key) => TryGetValue(key, out var value) ? value : null;
+
+    /// <summary>Removes the key, keeping the order of the remaining entries.</summary>
+    public bool Remove(CosName key)
+    {
+        for (var i = 0; i < _items.Count; i++)
+        {
+            if (_items[i].Key.Equals(key))
+            {
+                _items.RemoveAt(i);
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public bool ContainsKey(CosName key)
     {
         foreach (var item in _items)

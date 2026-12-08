@@ -69,6 +69,10 @@ Emit(
     }).GeneratePdf(stream, new Charta.PdfSaveOptions { Conformance = Charta.PdfConformance.PdfUA1, Language = "en-US" }),
     golden: false);
 
+// Charta.PDFFiller under NativeAOT: fills a tiny form and saves it as a full rewrite. The output is deterministic, so
+// the JIT and AOT hashes must match (never golden).
+Emit("form-fill.pdf", FormFillSample.Write, golden: false);
+
 if (MultiScriptSample.Build() is { } multiScript)
 {
     Emit("multiscript-sample.pdf", stream => multiScript.GeneratePdf(stream), golden: false);

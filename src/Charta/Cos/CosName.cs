@@ -1,24 +1,67 @@
 using System.Collections.Concurrent;
 using System.Text;
+using System.Text.Unicode;
 
 namespace Charta.Cos;
 
-/// <summary>An interned PDF name object (ISO 32000-2 §7.3.5).</summary>
+/// <summary>
+/// A PDF name object (ISO 32000-2 §7.3.5), held as its raw bytes (after <c>#xx</c> decoding). Two names are equal
+/// when their bytes are equal. Names made with <see cref="Get"/> (the generator and the well-known
+/// <see cref="CosNames"/>) are interned; names read from a file are made with <see cref="FromBytes"/>, which reuses
+/// an interned instance when one has the same bytes and otherwise allocates a private one, so untrusted input never
+/// grows the process-wide table.
+/// </summary>
 internal sealed class CosName : CosValue, IEquatable<CosName>
 {
     private static readonly ConcurrentDictionary<string, CosName> Interned = new(StringComparer.Ordinal);
 
+    private readonly byte[] _bytes;
+    private readonly int _hash;
+
+    private CosName(string value, byte[] bytes)
+    {
+        Value = value;
+        _bytes = bytes;
+        var hash = default(HashCode);
+        hash.AddBytes(bytes);
+        _hash = hash.ToHashCode();
+    }
+
+    /// <summary>The name as text, for display and lookups: its bytes as UTF-8 when valid, otherwise as Latin-1.</summary>
     public string Value { get; }
 
-    private CosName(string value) => Value = value;
+    /// <summary>The raw bytes of the name (without the slash, <c>#xx</c> escapes decoded).</summary>
+    public ReadOnlySpan<byte> Bytes => _bytes;
 
-    public static CosName Get(string value) => Interned.GetOrAdd(value, static v => new CosName(v));
+    /// <summary>Number of interned names (diagnostics and tests).</summary>
+    internal static int InternedCount => Interned.Count;
+
+    /// <summary>The interned name whose bytes are the UTF-8 encoding of <paramref name="value"/>.</summary>
+    public static CosName Get(string value) =>
+        Interned.GetOrAdd(value, static v => new CosName(v, Encoding.UTF8.GetBytes(v)));
+
+    /// <summary>
+    /// A name with exactly these raw bytes: the interned instance when one has the same bytes, otherwise a new
+    /// instance that is not added to the intern table.
+    /// </summary>
+    public static CosName FromBytes(ReadOnlySpan<byte> bytes)
+    {
+        if (!Utf8.IsValid(bytes))
+        {
+            return new CosName(Encoding.Latin1.GetString(bytes), bytes.ToArray());
+        }
+
+        var value = Encoding.UTF8.GetString(bytes);
+        return Interned.TryGetValue(value, out var known) && known.Bytes.SequenceEqual(bytes)
+            ? known
+            : new CosName(value, bytes.ToArray());
+    }
 
     public override void Write(PdfWriter writer)
     {
-        var sb = new StringBuilder(Value.Length + 1);
+        var sb = new StringBuilder(_bytes.Length + 1);
         sb.Append('/');
-        foreach (var b in Encoding.UTF8.GetBytes(Value))
+        foreach (var b in _bytes)
         {
             // Regular characters may appear verbatim; everything else uses the #xx escape (§7.3.5).
             var isRegular = b is > 0x20 and < 0x7F && b is not ((byte)'#' or (byte)'/' or (byte)'(' or (byte)')'
@@ -36,11 +79,13 @@ internal sealed class CosName : CosValue, IEquatable<CosName>
         writer.WriteAscii(sb.ToString());
     }
 
-    public bool Equals(CosName? other) => ReferenceEquals(this, other);
+    public bool Equals(CosName? other) =>
+        ReferenceEquals(this, other)
+        || (other is not null && _hash == other._hash && _bytes.AsSpan().SequenceEqual(other._bytes));
 
-    public override bool Equals(object? obj) => ReferenceEquals(this, obj);
+    public override bool Equals(object? obj) => obj is CosName other && Equals(other);
 
-    public override int GetHashCode() => Value.GetHashCode(StringComparison.Ordinal);
+    public override int GetHashCode() => _hash;
 
     public override string ToString() => "/" + Value;
 }

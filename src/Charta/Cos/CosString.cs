@@ -45,7 +45,7 @@ internal sealed class CosString(byte[] bytes) : CosValue
 
     public override void Write(PdfWriter writer)
     {
-        var bytes = writer.Encryptor is { } encryptor && Encrypt ? encryptor.EncryptData(Bytes) : Bytes;
+        var bytes = writer.Encryptor is { } encryptor && Encrypt ? encryptor.EncryptData(Bytes, writer.CurrentObject.Number, writer.CurrentObject.Generation, isStream: false) : Bytes;
         if (IsMostlyPrintable(bytes))
         {
             WriteLiteral(writer, bytes);

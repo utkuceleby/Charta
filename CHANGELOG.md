@@ -5,6 +5,52 @@ All notable changes to Charta are documented here. The format follows
 From 1.0.0 the public API is frozen: any change shows up as a reviewable diff in the API approval
 file, and breaking changes require a major version.
 
+## [1.15.0]
+
+### Added
+
+- **`Charta.PDFFiller` 1.0.0**, a new add-on package that fills existing PDF forms (AcroForm).
+  `PdfForm.Open(...)` reads a form; typed accessors (`Text`, `CheckBox`, `RadioGroup`, `Choice`, `PushButton`,
+  `Signature`) set values by fully qualified name; `Save(...)` regenerates the appearances of the fields you changed
+  and writes an incremental update or a full rewrite.
+  - *Appearances and fonts.* Text, check boxes, radio buttons, combo boxes, list boxes and push buttons get
+    appearances with `/MK` and `/BS` styling, comb fields, multi-line wrapping and auto-sized text. Characters the
+    field's font cannot draw (most Turkish text with the standard Helvetica) use the first family of a fallback list
+    that has them, embedded in full so the field stays editable; a character no font has is reported, never dropped.
+  - *Signature-safe saving.* `SaveMode.Auto` appends an incremental update to a signed, certified or
+    usage-rights document, so the original signature still verifies. On such a file only the filled fields, their
+    widgets and the new appearances change, and the update is checked against the certification (DocMDP, also when
+    it is recorded only in a signature's `/Reference`), the field locks (FieldMDP) and the form rights of the usage
+    rights (`/FillIn`) before anything is written. A full rewrite of a protected file says what it invalidates, and a
+    form whose damaged field tree may hide a signature is treated as protected.
+  - *Flattening.* `PdfFormSaveOptions.Flatten` with `FlattenScope.All` or `FlattenScope.Fields(...)` draws the
+    appearances into the page content, correct on rotated pages and rotated widgets, and removes the fields.
+  - *XFA, PDF/A and PDF/UA.* The XFA data of a hybrid form is removed by default (or kept with `KeepXfa`), a PDF/A
+    input gets embedded fonts only, and conformance is reported but not guaranteed.
+  - *Diagnostics.* Problems in the input are `FormDiagnostic` entries (20 codes with fixed severities), never
+    exceptions; strict mode turns any error into a `PdfFormException` before anything is written. At most 1,000
+    diagnostics are reported per open and per save.
+  - `PdfForm.IsSigned` is true for a signed signature field (including one that `/AcroForm /Fields` does not reach, and
+    one of an XFA-only form) and for a certification signature (`/Perms /DocMDP`) even when no field carries it.
+  - See the [package readme](src/Charta.PDFFiller/README.md). It depends on `Charta` `[1.15.0, 1.16.0)`, because it
+    uses the internals described next.
+- **Internal reader and writer infrastructure in `Charta`** for the add-on: a PDF reader (cross-reference tables
+  and streams, object streams, repair of damaged files, the standard security handler for RC4 and AES), an
+  incremental-update writer and a full-rewrite writer, the built-in Adobe metrics of the 14 standard fonts (also under the usual `Arial`,
+  `TimesNewRoman` and `CourierNew` spellings of their names), and embedding of a TrueType font in full. All of it is
+  internal: **there is no public API change**, and the existing output is byte-identical. A cross-reference stream
+  whose offsets pass 4 GB uses 8-byte offset fields (`/W [1 8 2]`) instead of failing, and a real number outside the
+  range of ISO 32000-2 Annex C is written clamped to it.
+- **`THIRD-PARTY-NOTICES.md`**, shipped in both packages, with the notices for the built-in Adobe Core 14 AFM data and
+  the Unicode data tables.
+
+### Changed
+
+- **A TrueType font with a truncated `hmtx` metrics array is rejected when it is loaded.** A font whose `hmtx` table is
+  shorter than the `numberOfHMetrics` advance-width entries Charta reads is now an unusable font from the start, instead
+  of failing later when a width is looked up. The trailing left side bearings are not required: Charta never reads
+  them, and many shipped fonts cut them short.
+
 ## [1.14.0]
 
 ### Added

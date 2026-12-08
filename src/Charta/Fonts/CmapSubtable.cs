@@ -63,6 +63,77 @@ internal sealed class CmapSubtable
         return best;
     }
 
+    /// <summary>
+    /// The lowest codepoint that maps to each glyph (glyph 0 and surrogate code points excluded), found by walking
+    /// the subtable's segments (format 4) or groups (format 12) once; a malformed table yields what can be read. The
+    /// result has at most one entry per glyph. At most four times the Unicode range is walked, so overlapping groups in a
+    /// hostile table cannot make it slow.
+    /// </summary>
+    public Dictionary<ushort, int> FirstCodepointPerGlyph()
+    {
+        const long MaxSteps = 4L * 0x110000;
+        var result = new Dictionary<ushort, int>();
+        var steps = 0L;
+        var span = _subtable.Span;
+        if (_format == 4 && span.Length >= 16)
+        {
+            var segCount = BinaryPrimitives.ReadUInt16BigEndian(span[6..]) / 2;
+            const int endCodesStart = 14;
+            var startCodesStart = endCodesStart + (segCount * 2) + 2;
+            if (startCodesStart + (segCount * 2) > span.Length)
+            {
+                return result;
+            }
+
+            for (var segment = 0; segment < segCount; segment++)
+            {
+                var end = BinaryPrimitives.ReadUInt16BigEndian(span[(endCodesStart + (segment * 2))..]);
+                var start = BinaryPrimitives.ReadUInt16BigEndian(span[(startCodesStart + (segment * 2))..]);
+                for (int code = start; code <= end && code < 0xFFFF; code++)
+                {
+                    Add(code, MapFormat4((ushort)code));
+                }
+            }
+        }
+        else if (_format == 12 && span.Length >= 16)
+        {
+            var rawGroups = BinaryPrimitives.ReadUInt32BigEndian(span[12..]);
+            const int groupsStart = 16;
+            if (groupsStart + (rawGroups * 12L) > span.Length)
+            {
+                return result;
+            }
+
+            for (var group = 0; group < (int)rawGroups; group++)
+            {
+                var position = groupsStart + (group * 12);
+                var start = BinaryPrimitives.ReadUInt32BigEndian(span[position..]);
+                var end = Math.Min(BinaryPrimitives.ReadUInt32BigEndian(span[(position + 4)..]), 0x10FFFFu);
+                var startGlyph = BinaryPrimitives.ReadUInt32BigEndian(span[(position + 8)..]);
+                for (var code = start; code <= end && steps < MaxSteps; code++, steps++)
+                {
+                    var glyph = startGlyph + (code - start);
+                    if (glyph > ushort.MaxValue)
+                    {
+                        break;
+                    }
+
+                    Add((int)code, (ushort)glyph);
+                }
+            }
+        }
+
+        return result;
+
+        void Add(int codepoint, ushort glyph)
+        {
+            if (glyph != 0 && codepoint is < 0xD800 or > 0xDFFF && (!result.TryGetValue(glyph, out var known) || codepoint < known))
+            {
+                result[glyph] = codepoint;
+            }
+        }
+    }
+
     public ushort Map(int codepoint)
     {
         if (codepoint < 0)

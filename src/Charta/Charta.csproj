@@ -10,7 +10,7 @@
 
   <PropertyGroup>
     <PackageId>Charta</PackageId>
-    <Version>1.14.0</Version>
+    <Version>1.15.0</Version>
     <Authors>Utku Celebi</Authors>
     <Description>A permanently-MIT PDF generation library for .NET: fluent layout API, automatic pagination and UAX#14 line breaking, TrueType subsetting with kerning, zero dependencies, streaming output, NativeAOT-ready.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
@@ -29,11 +29,14 @@
 
   <ItemGroup>
     <None Include="..\..\README.md" Pack="true" PackagePath="\" />
+    <None Include="..\..\THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="\" />
     <InternalsVisibleTo Include="Charta.Tests" />
     <InternalsVisibleTo Include="Charta.Smoke" />
     <InternalsVisibleTo Include="Charta.Shaping.HarfBuzz" />
     <InternalsVisibleTo Include="Charta.Shaping.HarfBuzz.Tests" />
     <InternalsVisibleTo Include="Charta.Fuzz" />
+    <InternalsVisibleTo Include="Charta.PDFFiller" />
+    <InternalsVisibleTo Include="Charta.PDFFiller.Tests" />
   </ItemGroup>
 
 </Project>

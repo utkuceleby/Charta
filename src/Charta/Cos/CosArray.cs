@@ -13,7 +13,17 @@ internal sealed class CosArray : CosValue
 
     public int Count => _items.Count;
 
+    public IReadOnlyList<CosValue> Items => _items;
+
+    public CosValue this[int index]
+    {
+        get => _items[index];
+        set => _items[index] = value;
+    }
+
     public void Add(CosValue item) => _items.Add(item);
+
+    public void RemoveAt(int index) => _items.RemoveAt(index);
 
     public static CosArray OfReals(params double[] values)
     {
